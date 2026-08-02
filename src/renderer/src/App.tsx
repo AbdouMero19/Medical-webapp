@@ -1,0 +1,99 @@
+import { useCallback, useEffect, useState } from 'react'
+import type {
+  BootstrapState,
+  ClinicSettings,
+  SessionUser
+} from '../../shared/types'
+import { AppShell, type PageId } from './components/layout/AppShell'
+import { useToast } from './components/ui/Toast'
+import { LoginScreen } from './features/auth/LoginScreen'
+import { SetupScreen } from './features/auth/SetupScreen'
+import { DashboardPage } from './pages/DashboardPage'
+import { AppointmentsPage } from './pages/AppointmentsPage'
+import { PatientsPage } from './pages/PatientsPage'
+import { ArchivePage } from './pages/ArchivePage'
+import { AuditPage } from './pages/AuditPage'
+import { SettingsPage } from './pages/SettingsPage'
+import { errorMessage, unwrap } from './lib/api'
+
+export default function App() {
+  const notify = useToast()
+  const [boot, setBoot] = useState<BootstrapState | null>(null)
+  const [page, setPage] = useState<PageId>('dashboard')
+  const [loading, setLoading] = useState(true)
+
+  const bootstrap = useCallback(async () => {
+    try {
+      setLoading(true)
+      setBoot(unwrap(await window.clinic.bootstrap()))
+    } catch (error) {
+      notify(errorMessage(error), 'error')
+    } finally {
+      setLoading(false)
+    }
+  }, [notify])
+
+  useEffect(() => {
+    void bootstrap()
+  }, [bootstrap])
+
+  if (loading || !boot) {
+    return (
+      <div className="splash">
+        <span className="splash__logo">D</span>
+        <div className="splash__bar"><i /></div>
+        <span>Ouverture sécurisée du cabinet…</span>
+      </div>
+    )
+  }
+
+  if (boot.needsSetup) {
+    return (
+      <SetupScreen
+        onComplete={() => { void bootstrap() }}
+        onRestored={bootstrap}
+      />
+    )
+  }
+
+  if (!boot.session) {
+    return (
+      <LoginScreen
+        clinic={boot.clinic as ClinicSettings}
+        onLogin={(session: SessionUser) =>
+          setBoot((current) => current ? { ...current, session } : current)}
+      />
+    )
+  }
+
+  const lock = async () => {
+    await window.clinic.lock()
+    setBoot((current) => current ? { ...current, session: null } : current)
+    setPage('dashboard')
+  }
+
+  const refreshClinic = async () => {
+    await bootstrap()
+  }
+
+  const pageContent = {
+    dashboard: <DashboardPage onNavigate={setPage} />,
+    appointments: <AppointmentsPage user={boot.session} />,
+    patients: <PatientsPage user={boot.session} />,
+    archive: <ArchivePage />,
+    audit: <AuditPage />,
+    settings: <SettingsPage onClinicUpdated={refreshClinic} />
+  }[page]
+
+  return (
+    <AppShell
+      page={page}
+      onNavigate={setPage}
+      onLock={lock}
+      user={boot.session}
+      clinic={boot.clinic as ClinicSettings}
+    >
+      {pageContent}
+    </AppShell>
+  )
+}

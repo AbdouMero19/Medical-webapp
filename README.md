@@ -1,0 +1,94 @@
+# Dentia Cabinet
+
+Dentia Cabinet is a local-first Windows desktop application for a dental practice.
+It is built with Electron, React, TypeScript and SQLite compiled to WebAssembly.
+
+## Included in this MVP
+
+- Doctor and assistant accounts with enforced permissions
+- Daily dashboard and appointment scheduling
+- Appointment rescheduling, cancellation, completion and missed-visit tracking
+- Patient search, medical history and soft archives
+- Clinical visit records with an FDI odontogram, diagnosis, procedures and follow-up
+- Cash-payment ledger, receipts and calculated outstanding balances
+- Append-only activity log for consultation and modification events
+- Configurable clinic details, procedures and DZD prices
+- Encrypted local SQLite persistence
+- Encrypted, integrity-checked backups and full-PC migration exports
+- Restore flow with a pre-restore emergency copy
+
+The interface is currently in French and the data model is prepared for future
+localization.
+
+## Project structure
+
+```text
+src/
+├── main/
+│   ├── ipc/                 # Validated Electron IPC handlers and permissions
+│   └── services/            # SQLite, encryption, authentication and backup logic
+├── preload/                 # Small allowlisted renderer API
+├── renderer/
+│   └── src/
+│       ├── components/      # Reusable layout and UI components
+│       ├── features/        # Appointment, patient, visit and settings modules
+│       ├── lib/             # Formatting and API helpers
+│       ├── pages/           # Main application screens
+│       └── styles/          # Shared design system
+└── shared/                  # Types shared across process boundaries
+
+tests/
+├── unit/                    # Security primitive tests
+└── e2e/                     # Full packaged Electron smoke test
+```
+
+The renderer cannot access Node.js, the filesystem or SQLite directly. All privileged
+operations pass through explicit preload methods, validated IPC schemas and role checks
+in the main process.
+
+## Development
+
+Requirements:
+
+- Windows 10 or 11
+- Node.js 22 or newer
+- npm
+
+```powershell
+npm install
+npm run dev
+```
+
+Production checks:
+
+```powershell
+npm test
+npm run typecheck
+npm run test:smoke
+npm audit --omit=dev
+```
+
+Create the Windows installer:
+
+```powershell
+npm run package
+```
+
+The generated installer is placed in `release/`.
+
+## Data protection
+
+The main database is serialized as SQLite and encrypted at rest using AES-256-GCM.
+Its random database key is protected by the Windows secure-storage facility. Writes use
+a staged file and a previous generation so a partially written replacement does not
+silently destroy the last usable state.
+
+Backup packages use a separate recovery passphrase, scrypt key derivation and
+AES-256-GCM authenticated encryption. A backup is opened and checked with SQLite
+`integrity_check` immediately after creation.
+
+The doctor must keep the recovery passphrase outside the computer. Losing both the
+computer and that passphrase makes encrypted backups unrecoverable.
+
+This technical design supports data protection but does not replace the clinic's
+administrative obligations, retention policy, staff training or ANPDP documentation.
