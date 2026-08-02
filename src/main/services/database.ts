@@ -820,6 +820,20 @@ export class ClinicDatabase {
     }))
   }
 
+  listPublicUsers(): Array<{ id: string; username: string; displayName: string; role: Role }> {
+    const rows = this.requireDb().prepare(`
+      SELECT id, username, display_name, role
+      FROM users WHERE is_active = 1
+      ORDER BY role DESC, display_name COLLATE NOCASE
+    `).all() as Row[]
+    return rows.map((row) => ({
+      id: row.id,
+      username: row.username,
+      displayName: row.display_name,
+      role: row.role as Role
+    }))
+  }
+
   createUser(
     input: { username: string; displayName: string; password: string; role: Role },
     actorId: string

@@ -28,6 +28,7 @@ const api: ClinicApi = {
   getSettings: () => invoke('settings:get'),
   updateSettings: (input) => invoke('settings:update', input),
   listUsers: () => invoke('users:list'),
+  listPublicUsers: () => invoke('auth:list-public-users'),
   createUser: (input) => invoke('users:create', input),
   toggleUser: (input) => invoke('users:toggle', input),
   listAudit: (input) => invoke('audit:list', input),

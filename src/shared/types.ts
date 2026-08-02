@@ -15,6 +15,13 @@ export interface SessionUser {
   role: Role
 }
 
+export interface PublicUser {
+  id: string
+  username: string
+  displayName: string
+  role: Role
+}
+
 export interface ClinicSettings {
   clinicName: string
   doctorName: string
@@ -289,6 +296,7 @@ export interface ClinicApi {
   getSettings: () => Promise<ApiResult<ClinicSettings>>
   updateSettings: (input: Partial<ClinicSettings>) => Promise<ApiResult>
   listUsers: () => Promise<ApiResult<UserAccount[]>>
+  listPublicUsers: () => Promise<ApiResult<PublicUser[]>>
   createUser: (input: {
     username: string
     displayName: string

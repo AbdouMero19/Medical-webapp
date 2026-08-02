@@ -357,6 +357,10 @@ export function registerIpcHandlers(context: HandlerContext): void {
     return database.listUsers()
   })
 
+  register('auth:list-public-users', () => {
+    return database.listPublicUsers()
+  })
+
   register('users:create', (raw: unknown) => {
     const session = requireDoctor()
     const input = z.object({

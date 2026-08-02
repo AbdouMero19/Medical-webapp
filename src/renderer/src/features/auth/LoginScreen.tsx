@@ -1,8 +1,8 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { ArrowRight, LockKeyhole, ShieldCheck, Stethoscope } from 'lucide-react'
-import type { ClinicSettings, SessionUser } from '../../../../shared/types'
+import type { ClinicSettings, PublicUser, SessionUser } from '../../../../shared/types'
 import { Button } from '../../components/ui/Button'
-import { Field, Input } from '../../components/ui/FormField'
+import { Field, Input, Select } from '../../components/ui/FormField'
 import { useToast } from '../../components/ui/Toast'
 import { errorMessage, unwrap } from '../../lib/api'
 
@@ -14,9 +14,25 @@ export function LoginScreen({
   onLogin: (session: SessionUser) => void
 }) {
   const notify = useToast()
+  const [users, setUsers] = useState<PublicUser[]>([])
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [loading, setLoading] = useState(false)
+
+  useEffect(() => {
+    const loadUsers = async () => {
+      try {
+        const list = unwrap(await window.clinic.listPublicUsers())
+        setUsers(list)
+        if (list.length > 0) {
+          setUsername(list[0].username)
+        }
+      } catch (error) {
+        notify(errorMessage(error), 'error')
+      }
+    }
+    void loadUsers()
+  }, [notify])
 
   const submit = async (event: FormEvent) => {
     event.preventDefault()
@@ -47,13 +63,19 @@ export function LoginScreen({
         </div>
         <form className="auth-form" onSubmit={submit}>
           <Field label="Nom d’utilisateur" required>
-            <Input
+            <Select
               value={username}
               onChange={(event) => setUsername(event.target.value)}
-              autoComplete="username"
               autoFocus
               required
-            />
+            >
+              {users.length === 0 && <option value="">Chargement des utilisateurs…</option>}
+              {users.map((user) => (
+                <option key={user.id} value={user.username}>
+                  {user.displayName ? `${user.displayName} (${user.username})` : user.username}
+                </option>
+              ))}
+            </Select>
           </Field>
           <Field label="Mot de passe" required>
             <Input
