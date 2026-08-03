@@ -57,8 +57,23 @@ try {
       role: 'assistant'
     })
     if (!assistant.ok) throw new Error(assistant.error)
-    return { doctorId: doctor.data.id, assistantId: assistant.data.id }
+    const secondChief = await window.clinic.createUser({
+      username: 'chef-deux',
+      displayName: 'Dr. Chef Deux',
+      password: '1234',
+      role: 'chief_doctor'
+    })
+    if (!secondChief.ok) throw new Error(secondChief.error)
+    return { doctorId: doctor.data.id, assistantId: assistant.data.id, secondChiefId: secondChief.data.id }
   })
+  const chiefAccounts = await page.evaluate(async () => {
+    const users = await window.clinic.listUsers()
+    if (!users.ok) throw new Error(users.error)
+    return users.data.filter((user) => user.role === 'chief_doctor').map((user) => user.id)
+  })
+  if (!chiefAccounts.includes(staff.secondChiefId) || chiefAccounts.length < 2) {
+    throw new Error('A chief doctor could not create another chief doctor account.')
+  }
 
   const patientId = await page.evaluate(async () => {
     const patient = await window.clinic.createPatient({
@@ -173,7 +188,8 @@ try {
     const saved = await window.clinic.saveAppointment({
       doctorId,
       patientId: null,
-      guestName: 'Samir Haddad',
+      guestFirstName: 'Samir',
+      guestLastName: 'Haddad',
       guestPhone: '0770 44 55 66',
       startAt: `${localDate}T16:00`,
       durationMinutes: 30,
@@ -183,8 +199,9 @@ try {
     if (!saved.ok) throw new Error(saved.error)
     const simultaneous = await window.clinic.saveAppointment({
       patientId: null,
-      guestName: 'Rendez-vous simultané',
-      guestPhone: '',
+      guestFirstName: 'Rendez-vous',
+      guestLastName: 'simultané',
+      guestPhone: '0770 00 00 01',
       startAt: `${localDate}T16:00`,
       durationMinutes: 30,
       reason: 'Créneau d’un autre docteur',
@@ -194,8 +211,9 @@ try {
     const companion = await window.clinic.saveAppointment({
       doctorId,
       patientId: null,
-      guestName: 'Lina Réorganisation',
-      guestPhone: '',
+      guestFirstName: 'Lina',
+      guestLastName: 'Réorganisation',
+      guestPhone: '0770 00 00 02',
       startAt: `${localDate}T17:00`,
       durationMinutes: 30,
       reason: 'Test ordre hebdomadaire',
@@ -208,14 +226,29 @@ try {
     })
     if (!appointments.ok) throw new Error(appointments.error)
     const guest = appointments.data.find((appointment) => appointment.id === saved.data.id)
-    if (!guest || guest.patientId !== null || guest.patientName !== 'Samir Haddad') {
-      throw new Error('The appointment without a patient record was not stored correctly.')
+    if (!guest || !guest.patientId || !guest.patientIncomplete || guest.patientName !== 'Samir Haddad') {
+      throw new Error('The provisional patient record was not created and linked correctly.')
     }
     if (!appointments.data.some((appointment) => appointment.id === simultaneous.data.id)) {
       throw new Error('Different doctors could not share the same appointment time.')
     }
     return { ...guest, companionId: companion.data.id, companionName: 'Lina Réorganisation' }
   }, staff.doctorId)
+
+  const dashboardAppointment = await page.evaluate(async ({ doctorId, patientId }) => {
+    const date = new Date()
+    const localDate = [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-')
+    const result = await window.clinic.saveAppointment({
+      doctorId,
+      patientId,
+      startAt: `${localDate}T15:00`,
+      durationMinutes: 30,
+      reason: 'Contrôle tableau de bord',
+      notes: ''
+    })
+    if (!result.ok) throw new Error(result.error)
+    return { id: result.data.id, name: 'Nadia Bensalem' }
+  }, { doctorId: staff.doctorId, patientId })
 
   await page.evaluate(async ({ folder }) => {
     const configured = await window.clinic.configureBackup({
@@ -225,17 +258,55 @@ try {
     if (!configured.ok) throw new Error(configured.error)
   }, { folder: backupDir })
 
+  await page.getByRole('button', { name: 'Vue d’ensemble', exact: true }).click()
+  let dashboardRow = page.locator('.schedule-row').filter({ hasText: dashboardAppointment.name })
+  await dashboardRow.waitFor()
+  const initialDashboardRange = await dashboardRow.locator('.schedule-row__time strong').textContent()
+  if (!initialDashboardRange || !/^15:00\s*[^\d\s]\s*15:30$/.test(initialDashboardRange.trim())) {
+    throw new Error(`The dashboard does not display appointment start and end values: ${initialDashboardRange}`)
+  }
+  await dashboardRow.locator('.schedule-row__time').click()
+  await dashboardRow.locator('.schedule-row__quick-time select').nth(1).selectOption('15')
+  await dashboardRow.getByTitle('Enregistrer l’heure').click()
+  await page.getByText(/Rendez-vous déplacé à 15:15/).waitFor()
+  dashboardRow = page.locator('.schedule-row').filter({ hasText: dashboardAppointment.name })
+  await dashboardRow.getByTitle('Modifier', { exact: true }).click()
+  await page.getByRole('heading', { name: 'Modifier le rendez-vous' }).waitFor()
+  await page.getByRole('button', { name: 'Annuler', exact: true }).click()
+  dashboardRow = page.locator('.schedule-row').filter({ hasText: dashboardAppointment.name })
+  const editedDashboardRange = await dashboardRow.locator('.schedule-row__time strong').textContent()
+  if (!editedDashboardRange || !/^15:15\s*[^\d\s]\s*15:45$/.test(editedDashboardRange.trim())) {
+    throw new Error(`Dashboard inline rescheduling did not update the time range: ${editedDashboardRange}`)
+  }
+  if (await dashboardRow.getAttribute('draggable') !== null || await page.locator('.schedule-drop-tray').count()) {
+    throw new Error('Dashboard appointments still expose drag-and-drop rescheduling.')
+  }
+  await dashboardRow.locator('.schedule-row__patient').click()
+  await page.getByRole('heading', { name: 'Nadia Bensalem', exact: true }).waitFor()
+  await page.getByRole('button', { name: 'Vue d’ensemble', exact: true }).click()
+  const guestDashboardRow = page.locator('.schedule-row').filter({ hasText: guestAppointment.patientName })
+  await guestDashboardRow.locator('.row-select').selectOption('confirmed')
+  await guestDashboardRow.locator('.status').getByText('Confirmé', { exact: true }).waitFor()
+  const confirmedMetric = page.locator('.metric-card').filter({ hasText: 'Rendez-vous confirmés' })
+  if (await confirmedMetric.locator('strong').textContent() !== '1') {
+    throw new Error('The dashboard confirmed-appointment metric was not updated.')
+  }
+  const finalTimeMetric = page.locator('.metric-card').filter({ hasText: 'Fin du dernier traitement' })
+  if (await finalTimeMetric.locator('strong').textContent() !== '17:30') {
+    throw new Error('The dashboard final-treatment time is incorrect.')
+  }
+
   await page.getByRole('button', { name: 'Calendrier', exact: true }).click()
   await page.getByLabel('Filtrer le calendrier par docteur').selectOption(staff.doctorId)
   const activeCalendarView = await page.getByRole('button', { name: 'Semaine' }).getAttribute('class')
   if (activeCalendarView !== 'is-active') throw new Error('The weekly calendar is not the default view.')
   await page.getByText(guestAppointment.patientName).waitFor()
-  await page.getByText('Sans dossier').first().waitFor()
+  await page.getByText('À compléter').first().waitFor()
   await page.getByText('En attente').first().waitFor()
   const statusOptions = await page.locator('.appointment-card .row-select').first().locator('option').evaluateAll(
     (options) => options.slice(1).map((option) => option.value)
   )
-  if (statusOptions.join(',') !== 'scheduled,completed,missed,cancelled') {
+  if (statusOptions.join(',') !== 'scheduled,confirmed,completed,missed,cancelled') {
     throw new Error(`Unexpected appointment statuses: ${statusOptions.join(',')}`)
   }
   const todayWeekdayColor = await page.locator('.week-day__header.is-today span').evaluate(
@@ -244,6 +315,49 @@ try {
   if (todayWeekdayColor === 'rgb(115, 128, 123)') {
     throw new Error('Today’s weekday name is not highlighted in green.')
   }
+
+  const selectedWeekdayBackground = await page.locator('.week-day.is-selected .week-day__header').evaluate(
+    (element) => getComputedStyle(element).backgroundColor
+  )
+  if (selectedWeekdayBackground === 'rgb(255, 255, 255)') {
+    throw new Error('The selected weekly day header is not highlighted.')
+  }
+
+  const selectedWeekDate = await page.locator('.week-day.is-selected').getAttribute('data-date')
+  await page.locator('.week-day.is-selected .week-day__header').dblclick()
+  if (await page.getByRole('button', { name: 'Jour', exact: true }).getAttribute('class') !== 'is-active') {
+    throw new Error('Double-clicking a weekly day header did not open the daily view.')
+  }
+  if (await page.locator('.date-navigator input[type="date"]').inputValue() !== selectedWeekDate) {
+    throw new Error('The daily drill-down did not preserve the selected weekly date.')
+  }
+  await page.getByRole('button', { name: 'Semaine', exact: true }).click()
+
+  const provisionalCard = page.locator('.appointment-card').filter({ hasText: guestAppointment.patientName })
+  await provisionalCard.locator('.appointment-card__patient').click()
+  await page.getByRole('heading', { name: 'Samir Haddad', exact: true }).waitFor()
+  await page.getByText('Dossier patient à compléter', { exact: true }).waitFor()
+  await page.getByRole('button', { name: 'Compléter maintenant', exact: true }).click()
+  const provisionalCompletionSwitch = page.getByRole('switch', { name: 'Dossier patient complet' })
+  if (await provisionalCompletionSwitch.getAttribute('aria-checked') !== 'false') {
+    throw new Error('A provisional patient form does not start with its completion switch off.')
+  }
+  await provisionalCompletionSwitch.click()
+  if (await provisionalCompletionSwitch.getAttribute('aria-checked') !== 'true') {
+    throw new Error('The patient completion switch cannot be enabled.')
+  }
+  await page.getByRole('button', { name: 'Annuler', exact: true }).click()
+  await page.getByRole('button', { name: 'Patients', exact: true }).click()
+  const provisionalPatientRow = page.locator('.data-table__row').filter({ hasText: 'Haddad Samir' })
+  await provisionalPatientRow.getByText('À compléter', { exact: true }).waitFor()
+  await page.getByRole('button', { name: 'Nouveau patient', exact: true }).click()
+  const directCompletionSwitch = page.getByRole('switch', { name: 'Dossier patient complet' })
+  if (await directCompletionSwitch.getAttribute('aria-checked') !== 'true') {
+    throw new Error('A directly created patient does not start with its completion switch on.')
+  }
+  await page.getByRole('button', { name: 'Annuler', exact: true }).click()
+  await page.getByRole('button', { name: 'Calendrier', exact: true }).click()
+  await page.getByLabel('Filtrer le calendrier par docteur').selectOption(staff.doctorId)
 
   const weeklyEmptyDay = page.locator('.week-day').filter({ has: page.locator('.week-day__empty') }).first()
   const weeklyShortcutDate = await weeklyEmptyDay.getAttribute('data-date')
@@ -319,52 +433,58 @@ try {
 
   const cancelledCard = page.locator('.appointment-card').filter({ hasText: guestAppointment.companionName })
   await cancelledCard.locator('.row-select').selectOption('cancelled')
-  await cancelledCard.getByText('Annulé').waitFor()
+  await cancelledCard.locator('.status').getByText('Annulé', { exact: true }).waitFor()
   const replacementAppointment = await page.evaluate(async (doctorId) => {
     const date = new Date()
     const localDate = [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-')
     const result = await window.clinic.saveAppointment({
       doctorId,
       patientId: null,
-      guestName: 'Créneau Réutilisé',
-      guestPhone: '',
+      guestFirstName: 'Créneau',
+      guestLastName: 'Réutilisé',
+      guestPhone: '0770 00 00 03',
       startAt: `${localDate}T17:00`,
       durationMinutes: 30,
       reason: 'Remplace le rendez-vous annulé',
       notes: ''
     })
     if (!result.ok) throw new Error(`Cancelled slot was not released: ${result.error}`)
-    return { id: result.data.id, name: 'Créneau Réutilisé' }
+    const listed = await window.clinic.listAppointments({
+      from: `${localDate}T00:00`,
+      to: `${localDate}T23:59`,
+      doctorId
+    })
+    if (!listed.ok) throw new Error(listed.error)
+    const appointment = listed.data.find((item) => item.id === result.data.id)
+    if (!appointment?.patientId) throw new Error('Replacement provisional patient was not linked.')
+    return { id: result.data.id, patientId: appointment.patientId, name: 'Créneau Réutilisé' }
   }, staff.doctorId)
   await page.getByRole('button', { name: 'Calendrier', exact: true }).click()
   await page.getByLabel('Filtrer le calendrier par docteur').selectOption(staff.doctorId)
   const absentCard = page.locator('.appointment-card').filter({ hasText: replacementAppointment.name })
   await absentCard.locator('.row-select').selectOption('missed')
-  await absentCard.getByText('Absent').waitFor()
-  if (await absentCard.getByTitle('Modifier').count()) {
-    throw new Error('An absent appointment still exposes its edit action.')
+  await absentCard.locator('.status').getByText('Absent', { exact: true }).waitFor()
+  if (!(await absentCard.getByTitle('Modifier').count())) {
+    throw new Error('An absent appointment does not expose its edit action.')
   }
-  if (!(await absentCard.locator('.appointment-card__time-button').isDisabled())) {
-    throw new Error('An absent appointment still exposes its time editor.')
+  if (await absentCard.locator('.appointment-card__time-button').isDisabled()) {
+    throw new Error('An absent appointment does not expose its time editor.')
   }
-  const absentCursors = await absentCard.evaluate((card) => ({
-    card: getComputedStyle(card).cursor,
-    patient: getComputedStyle(card.querySelector('.appointment-card__patient')).cursor
-  }))
-  if (absentCursors.card === 'grab' || absentCursors.patient !== 'pointer') {
-    throw new Error(`Unexpected absent appointment cursors: ${JSON.stringify(absentCursors)}`)
+  if (await absentCard.getAttribute('draggable') !== 'true') {
+    throw new Error('An absent appointment is not draggable.')
   }
-  const lockedAppointments = await page.evaluate(async ({ doctorId, absentId }) => {
+  const editableAppointments = await page.evaluate(async ({ doctorId, absentId, absentPatientId }) => {
     const date = new Date()
     const localDate = [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-')
     const completed = await window.clinic.saveAppointment({
       doctorId,
       patientId: null,
-      guestName: 'Rendez-vous Terminé Verrouillé',
-      guestPhone: '',
+      guestFirstName: 'Rendez-vous',
+      guestLastName: 'Terminé Modifiable',
+      guestPhone: '0770 00 00 04',
       startAt: `${localDate}T18:00`,
       durationMinutes: 30,
-      reason: 'Test verrouillage',
+      reason: 'Test modification',
       notes: ''
     })
     if (!completed.ok) throw new Error(completed.error)
@@ -377,9 +497,7 @@ try {
     const absentEdit = await window.clinic.saveAppointment({
       id: absentId,
       doctorId,
-      patientId: null,
-      guestName: 'Créneau Réutilisé',
-      guestPhone: '',
+      patientId: absentPatientId,
       startAt: `${localDate}T17:15`,
       durationMinutes: 30,
       reason: 'Tentative de modification',
@@ -390,26 +508,42 @@ try {
       status: 'scheduled',
       reason: ''
     })
+    const completedStatusRestore = completedStatusEdit.ok
+      ? await window.clinic.setAppointmentStatus({
+          id: completed.data.id,
+          status: 'completed',
+          reason: ''
+        })
+      : completedStatusEdit
     return {
-      completedName: 'Rendez-vous Terminé Verrouillé',
+      completedName: 'Rendez-vous Terminé Modifiable',
       absentEdit,
-      completedStatusEdit
+      completedStatusEdit,
+      completedStatusRestore
     }
-  }, { doctorId: staff.doctorId, absentId: replacementAppointment.id })
-  if (lockedAppointments.absentEdit.ok || lockedAppointments.completedStatusEdit.ok) {
-    throw new Error('The database accepted a modification to a completed or absent appointment.')
+  }, {
+    doctorId: staff.doctorId,
+    absentId: replacementAppointment.id,
+    absentPatientId: replacementAppointment.patientId
+  })
+  if (
+    !editableAppointments.absentEdit.ok
+    || !editableAppointments.completedStatusEdit.ok
+    || !editableAppointments.completedStatusRestore.ok
+  ) {
+    throw new Error(`The database rejected an all-status appointment edit: ${JSON.stringify(editableAppointments)}`)
   }
   await page.getByRole('button', { name: 'Calendrier', exact: true }).click()
   await page.getByLabel('Filtrer le calendrier par docteur').selectOption(staff.doctorId)
-  const completedCard = page.locator('.appointment-card').filter({ hasText: lockedAppointments.completedName })
-  await completedCard.getByText('Terminé', { exact: true }).waitFor()
-  if (await completedCard.getByTitle('Modifier').count()) {
-    throw new Error('A completed appointment still exposes its edit action.')
+  const completedCard = page.locator('.appointment-card').filter({ hasText: editableAppointments.completedName })
+  await completedCard.locator('.status').getByText('Terminé', { exact: true }).waitFor()
+  if (!(await completedCard.getByTitle('Modifier').count())) {
+    throw new Error('A completed appointment does not expose its edit action.')
   }
-  if (!(await completedCard.locator('.appointment-card__time-button').isDisabled())) {
-    throw new Error('A completed appointment still exposes its time editor.')
+  if (await completedCard.locator('.appointment-card__time-button').isDisabled()) {
+    throw new Error('A completed appointment does not expose its time editor.')
   }
-  const finalCursors = await page.evaluate(({ cancelledName, completedName }) => {
+  const allStatusControls = await page.evaluate(({ cancelledName, completedName, absentName }) => {
     const cards = [...document.querySelectorAll('.appointment-card')]
     const inspect = (name) => {
       const card = cards.find((element) => element.textContent?.includes(name))
@@ -420,27 +554,33 @@ try {
         throw new Error(`Appointment controls not found: ${name}`)
       }
       return {
-        card: getComputedStyle(card).cursor,
+        draggable: card.getAttribute('draggable'),
         patient: getComputedStyle(patient).cursor,
-        time: getComputedStyle(time).cursor
+        time: getComputedStyle(time).cursor,
+        hasStatusSelect: Boolean(card.querySelector('.row-select')),
+        hasEdit: Boolean(card.querySelector('button[title="Modifier"]'))
       }
     }
     return {
       cancelled: inspect(cancelledName),
-      completed: inspect(completedName)
+      completed: inspect(completedName),
+      absent: inspect(absentName)
     }
   }, {
     cancelledName: guestAppointment.companionName,
-    completedName: lockedAppointments.completedName
+    completedName: editableAppointments.completedName,
+    absentName: replacementAppointment.name
   })
-  if (
-    finalCursors.cancelled.card === 'grab'
-    || finalCursors.cancelled.patient !== 'pointer'
-    || finalCursors.cancelled.time !== 'pointer'
-    || finalCursors.completed.card === 'grab'
-    || finalCursors.completed.patient !== 'pointer'
-  ) {
-    throw new Error(`Unexpected final appointment cursors: ${JSON.stringify(finalCursors)}`)
+  for (const [status, controls] of Object.entries(allStatusControls)) {
+    if (
+      controls.draggable !== 'true'
+      || controls.patient !== 'pointer'
+      || controls.time !== 'pointer'
+      || !controls.hasStatusSelect
+      || !controls.hasEdit
+    ) {
+      throw new Error(`Appointment controls are restricted for ${status}: ${JSON.stringify(controls)}`)
+    }
   }
 
   const autoScrollResult = await page.locator('.appointment-card').filter({ hasText: guestAppointment.patientName }).evaluate(async (source) => {
@@ -565,6 +705,21 @@ try {
   if (todayMonthColor === 'rgb(255, 255, 255)') throw new Error('Today’s month number is not green.')
   const monthCardBox = await page.locator('.calendar-event--month').first().boundingBox()
   if (!monthCardBox || monthCardBox.height < 50) throw new Error('Monthly appointment cards are still too small.')
+  const monthCardTime = await page.locator('.calendar-event--month .calendar-event__time').first().textContent()
+  if (!monthCardTime || !/\d{2}:\d{2}\s*·\s*\d+ min/.test(monthCardTime)) {
+    throw new Error(`The monthly appointment card does not display its duration: ${monthCardTime}`)
+  }
+  const displayedMonth = (await page.locator('.date-navigator input[type="date"]').inputValue()).slice(0, 7)
+  await page.locator('.calendar-toolbar__title').dblclick()
+  await page.locator('.week-calendar').waitFor()
+  if (await page.getByRole('button', { name: 'Semaine', exact: true }).getAttribute('class') !== 'is-active') {
+    throw new Error('Double-clicking the month did not open the weekly view.')
+  }
+  if (await page.locator('.date-navigator input[type="date"]').inputValue() !== `${displayedMonth}-01`) {
+    throw new Error('The monthly drill-down did not open at the first week of the month.')
+  }
+  await page.getByRole('button', { name: 'Mois', exact: true }).click()
+  await page.getByRole('button', { name: /Aujourd/ }).click()
   await page.getByRole('button', { name: 'Jour', exact: true }).click()
   const dayCardBox = await page.locator('.calendar-event--time').first().boundingBox()
   if (!dayCardBox || dayCardBox.height < 68) throw new Error('Daily appointment cards are still too small.')
@@ -575,6 +730,21 @@ try {
   )
   if (minuteOptions.join(',') !== '00,15,30,45') {
     throw new Error(`Appointment time is not restricted to quarter hours: ${minuteOptions.join(',')}`)
+  }
+  const reasonInput = page.getByLabel('Motif de la visite (optionnel)')
+  if (await reasonInput.getAttribute('required') !== null) {
+    throw new Error('The appointment reason is still required.')
+  }
+  await page.getByRole('button', { name: /Patient sans dossier/ }).click()
+  for (const [label, placeholder] of [
+    ['Prénom', 'Ex. Amine'],
+    ['Nom', 'Ex. Benali'],
+    ['Téléphone', 'Ex. 0550 00 00 00']
+  ]) {
+    const field = page.getByPlaceholder(placeholder, { exact: true })
+    if (await field.getAttribute('required') === null) {
+      throw new Error(`The provisional patient field is not required: ${label}`)
+    }
   }
   await page.getByRole('button', { name: 'Annuler' }).click()
 
@@ -703,7 +873,16 @@ try {
       'patient treatment with per-tooth procedure',
       'treatment progress and follow-up appointment',
       'four-character account password',
-      'appointment without a patient record',
+      'multiple chief-doctor accounts',
+      'provisional patient creation from appointment',
+      'provisional record markers and navigation',
+      'explicit patient completion switch defaults',
+      'dashboard appointment record navigation',
+      'dashboard inline appointment editing',
+      'dashboard drag removal',
+      'dashboard appointment start and end times',
+      'confirmed appointment status and metric',
+      'dashboard final-treatment end time',
       'calendar navigation label',
       'weekly calendar view',
       'visible weekly add affordance',
@@ -714,16 +893,20 @@ try {
       'monthly calendar view',
       'monthly selected-date highlight',
       'green today indicators',
+      'weekly selected-day header highlight',
+      'weekly-to-daily double-click drill-down',
+      'monthly-to-first-week double-click drill-down',
       'expanded day and month appointment cards',
+      'monthly appointment duration display',
       'cancelled and absent status changes',
       'cancelled-slot reuse',
-      'completed and absent appointment locking',
+      'all-status appointment editing and dragging',
       'calendar edge auto-scrolling while dragging',
       'fixed chronological weekly card order',
       'appointment drag-and-drop rescheduling',
       'cross-week appointment dragging',
       'inline appointment time editing',
-      'waiting appointment default and four-status workflow',
+      'waiting appointment default and five-status workflow',
       'appointment-to-patient navigation',
       'tooth-allocated cash payment ledger',
       'assistant treatment entry with doctor assignment',
@@ -732,6 +915,8 @@ try {
       'doctor-specific calendar filter',
       'different-doctor appointment overlap',
       'quarter-hour appointment input',
+      'optional appointment reason',
+      'separate provisional patient identity fields',
       'patient treating-doctor summary',
       'sidebar same-page reset',
       'assistant activity-journal access',

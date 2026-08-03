@@ -7,12 +7,11 @@ import { formatTime, statusLabels } from '../../lib/format'
 
 const availableStatuses: AppointmentStatus[] = [
   'scheduled',
+  'confirmed',
   'completed',
   'missed',
   'cancelled'
 ]
-
-const finalStatuses: AppointmentStatus[] = ['completed', 'missed', 'cancelled']
 
 export function CalendarAppointment({
   appointment,
@@ -33,15 +32,13 @@ export function CalendarAppointment({
   onDragStart: (appointment: Appointment, event: React.DragEvent<HTMLDivElement>) => void
   onDragEnd: () => void
 }) {
-  const movable = !finalStatuses.includes(appointment.status)
-  const locked = ['completed', 'missed'].includes(appointment.status)
   const open = () => onOpenPatient(appointment)
 
   return (
     <div
       className={`calendar-event calendar-event--${variant} calendar-event--${appointment.status}`}
       style={style}
-      draggable={movable}
+      draggable
       role="link"
       tabIndex={0}
       title={appointment.patientId
@@ -57,46 +54,44 @@ export function CalendarAppointment({
       onDragStart={(event) => onDragStart(appointment, event)}
       onDragEnd={onDragEnd}
     >
-      <span className="calendar-event__time">{formatTime(appointment.startAt)}</span>
+      <span className="calendar-event__time">
+        {formatTime(appointment.startAt)}{variant === 'month' ? ` · ${appointment.durationMinutes} min` : ''}
+      </span>
       <strong>{appointment.patientName}</strong>
       <small>
-        {!appointment.patientId && 'Sans dossier · '}
+        {appointment.patientIncomplete && 'Dossier à compléter · '}
         {appointment.reason || 'Consultation'} · Dr. {appointment.doctorName}
       </small>
       <span className="calendar-event__badge">{statusLabels[appointment.status]}</span>
       <div className="calendar-event__actions" onClick={(event) => event.stopPropagation()}>
-        {!finalStatuses.includes(appointment.status) && (
-          <label className="calendar-event__status" title="Changer le statut">
-            <MoreHorizontal size={14} />
-            <select
-              aria-label={`Changer le statut de ${appointment.patientName}`}
-              value=""
-              onChange={(event) => {
-                if (event.target.value) {
-                  onStatusChange(appointment, event.target.value as AppointmentStatus)
-                }
-              }}
-            >
-              <option value="">Changer le statut…</option>
-              {availableStatuses.map((status) => (
-                <option key={status} value={status}>{statusLabels[status]}</option>
-              ))}
-            </select>
-          </label>
-        )}
-        {!locked && (
-          <button
-            type="button"
-            title="Modifier le rendez-vous"
-            aria-label={`Modifier le rendez-vous de ${appointment.patientName}`}
-            onClick={(event) => {
-              event.stopPropagation()
-              onEdit(appointment)
+        <label className="calendar-event__status" title="Changer le statut">
+          <MoreHorizontal size={14} />
+          <select
+            aria-label={`Changer le statut de ${appointment.patientName}`}
+            value=""
+            onChange={(event) => {
+              if (event.target.value) {
+                onStatusChange(appointment, event.target.value as AppointmentStatus)
+              }
             }}
           >
-            <Edit3 size={12} />
-          </button>
-        )}
+            <option value="">Changer le statut…</option>
+            {availableStatuses.map((status) => (
+              <option key={status} value={status}>{statusLabels[status]}</option>
+            ))}
+          </select>
+        </label>
+        <button
+          type="button"
+          title="Modifier le rendez-vous"
+          aria-label={`Modifier le rendez-vous de ${appointment.patientName}`}
+          onClick={(event) => {
+            event.stopPropagation()
+            onEdit(appointment)
+          }}
+        >
+          <Edit3 size={12} />
+        </button>
       </div>
     </div>
   )

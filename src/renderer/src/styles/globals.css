@@ -1275,7 +1275,7 @@ select option {
 
 .schedule-row {
   display: grid;
-  grid-template-columns: 55px 18px minmax(150px, 1fr) auto auto;
+  grid-template-columns: 158px 18px minmax(150px, 1fr) auto minmax(90px, auto);
   align-items: center;
   min-height: 70px;
   gap: 8px;
@@ -1287,10 +1287,19 @@ select option {
 .schedule-row__time {
   display: flex;
   flex-direction: column;
+  padding: 5px;
+  color: var(--text);
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-radius: 7px;
+  cursor: pointer;
 }
 
-.schedule-row__time strong { font-size: 13px; }
-.schedule-row__time span { margin-top: 3px; color: var(--muted-2); font-size: 8px; }
+.schedule-row__time:hover:not(:disabled) { background: var(--brand-soft); }
+.schedule-row__time:disabled { cursor: default; opacity: 0.72; }
+.schedule-row__time strong { font-size: 10px; }
+.schedule-row__time span { display: flex; align-items: center; gap: 4px; margin-top: 3px; color: var(--muted-2); font-size: 8px; }
 
 .schedule-row__line {
   display: grid;
@@ -1310,10 +1319,39 @@ select option {
   display: flex;
   flex-direction: column;
   min-width: 0;
+  padding: 6px;
+  color: var(--text);
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  cursor: pointer;
 }
 
+.schedule-row__patient:hover { background: #f1f8f5; }
+.schedule-row__patient:hover strong { color: var(--brand); }
 .schedule-row__patient strong { font-size: 11px; }
 .schedule-row__patient span { overflow: hidden; margin-top: 3px; color: var(--muted); font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
+
+.schedule-row__actions { display: flex; align-items: center; justify-content: flex-end; gap: 5px; }
+.schedule-row__actions .row-select { max-width: 108px; }
+
+.schedule-row__quick-time {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(95px, 1fr)) auto auto;
+  align-items: end;
+  gap: 7px;
+  margin: 0 0 9px;
+  padding: 9px;
+  background: var(--brand-soft);
+  border: 1px solid #c7ded5;
+  border-radius: 9px;
+}
+
+.schedule-row__quick-time label { display: grid; gap: 3px; color: var(--muted); font-size: 7px; font-weight: 700; }
+.schedule-row__quick-time select { height: 31px; padding: 0 7px; font-size: 8px; background: white; border: 1px solid var(--line-strong); border-radius: 7px; }
+.schedule-row__quick-time > button { display: grid; place-items: center; width: 31px; height: 31px; color: var(--brand); background: white; border: 1px solid #bad6cc; border-radius: 7px; cursor: pointer; }
 
 .status {
   display: inline-flex;
@@ -1497,6 +1535,15 @@ select option {
   font-size: 9px;
 }
 
+.calendar-toolbar__title.is-drillable {
+  cursor: zoom-in;
+  user-select: none;
+}
+
+.calendar-toolbar__title.is-drillable:hover strong {
+  color: var(--brand);
+}
+
 .calendar-toolbar__actions {
   display: flex;
   align-items: center;
@@ -1633,17 +1680,79 @@ select option {
   gap: 3px;
 }
 
-.guest-record-label {
+.incomplete-record-label,
+.incomplete-patient-chip {
   padding: 2px 6px;
-  color: #93651d !important;
-  font-weight: 700;
-  background: #fff5dc;
+  color: #8a5a12 !important;
+  font-weight: 800;
+  font-style: normal;
+  background: #fff2cf;
+  border: 1px solid #eed59a;
   border-radius: 999px;
 }
 
 .patient-mode {
   padding: 0;
   border: 0;
+}
+
+.patient-completion-switch {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  padding: 11px 13px;
+  color: #765017;
+  text-align: left;
+  background: #fff8e6;
+  border: 1px solid #ead9a8;
+  border-radius: 11px;
+  cursor: pointer;
+  transition: 150ms ease;
+}
+
+.patient-completion-switch > span:last-child {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.patient-completion-switch strong { font-size: 10px; }
+.patient-completion-switch small { color: var(--muted); font-size: 8px; }
+
+.patient-completion-switch__track {
+  position: relative;
+  flex: 0 0 34px;
+  height: 19px;
+  background: #d6cdb7;
+  border-radius: 999px;
+  transition: 150ms ease;
+}
+
+.patient-completion-switch__track i {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 13px;
+  height: 13px;
+  background: white;
+  border-radius: 50%;
+  box-shadow: 0 1px 4px rgba(38, 56, 50, 0.22);
+  transition: 150ms ease;
+}
+
+.patient-completion-switch.is-active {
+  color: var(--brand-dark);
+  background: var(--brand-soft);
+  border-color: #b9d7cc;
+}
+
+.patient-completion-switch.is-active .patient-completion-switch__track {
+  background: var(--brand);
+}
+
+.patient-completion-switch.is-active .patient-completion-switch__track i {
+  transform: translateX(15px);
 }
 
 .patient-mode legend {
@@ -1721,6 +1830,17 @@ select option {
 .week-day.is-selected {
   background: #f5faf8;
   box-shadow: inset 0 3px 0 var(--brand);
+}
+
+.week-day.is-selected .week-day__header {
+  color: var(--brand-dark);
+  background: var(--brand-soft);
+  box-shadow: inset 0 3px 0 var(--brand);
+}
+
+.week-day.is-selected .week-day__header span,
+.week-day.is-selected .week-day__header small {
+  color: var(--brand);
 }
 
 .week-day.is-drop-target {
@@ -2429,6 +2549,7 @@ select option {
 
 .calendar-event--cancelled { opacity: 0.62; }
 .calendar-event--missed { color: #855342; background: #fff0ea; border-color: #f1c9b9; }
+.calendar-event--confirmed { color: #23516d; background: #e8f4fb; border-color: #bbdced; }
 .calendar-event--arrived { color: #23516d; background: #e8f4fb; border-color: #bbdced; }
 .calendar-event--in_progress { color: #684c11; background: #fff6da; border-color: #ead79c; }
 
@@ -2760,6 +2881,10 @@ select option {
   font-style: normal;
 }
 
+.patient-cell small .incomplete-patient-chip {
+  color: #8a5a12;
+}
+
 .amount {
   font-size: 11px !important;
   font-weight: 700;
@@ -2881,6 +3006,28 @@ select option {
   border: 1px solid #efd0cc;
   border-radius: 11px;
 }
+
+.incomplete-record-alert {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  margin-bottom: 14px;
+  padding: 12px 15px;
+  color: #765017;
+  background: #fff7df;
+  border: 1px solid #ecd79d;
+  border-radius: 11px;
+}
+
+.incomplete-record-alert > div {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.incomplete-record-alert strong { font-size: 10px; }
+.incomplete-record-alert span { font-size: 9px; line-height: 1.4; }
 
 .medical-alert div {
   display: flex;
@@ -3901,6 +4048,7 @@ select option {
 .treatment-slot-week > button > div > span.is-completed,
 .treatment-slot-week > button > div > span.is-cancelled { opacity: 0.56; background: #eef1f0; border-color: #9aa6a2; }
 .treatment-slot-week > button > div > span.is-missed { opacity: 0.7; background: #fff0ea; border-color: #cf8b70; }
+.treatment-slot-week > button > div > span.is-confirmed { color: #23516d; background: #e8f4fb; border-color: #6aa4c5; }
 .treatment-slot-week > button > div strong { font-size: 8px; }
 .treatment-slot-week > button > div small,
 .treatment-slot-week > button > div i { overflow: hidden; color: var(--muted); font-size: 7px; font-style: normal; text-overflow: ellipsis; white-space: nowrap; }
@@ -4484,7 +4632,11 @@ select option {
   }
 
   .dashboard-grid {
-    grid-template-columns: minmax(0, 1.4fr) 280px;
+    grid-template-columns: 1fr;
+  }
+
+  .dashboard-aside {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .patient-hero {

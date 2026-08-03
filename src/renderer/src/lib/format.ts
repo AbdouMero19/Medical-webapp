@@ -55,6 +55,7 @@ export function dateTimeInputValue(date = new Date()): string {
 
 export const statusLabels: Record<AppointmentStatus, string> = {
   scheduled: 'En attente',
+  confirmed: 'Confirmé',
   completed: 'Terminé',
   cancelled: 'Annulé',
   missed: 'Absent'

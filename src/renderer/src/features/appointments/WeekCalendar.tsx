@@ -16,7 +16,8 @@ export function WeekCalendar({
   onOpenPatient,
   onEdit,
   onStatusChange,
-  onReschedule
+  onReschedule,
+  onOpenDay
 }: {
   days: Date[]
   selectedDate: string
@@ -28,6 +29,7 @@ export function WeekCalendar({
   onEdit: (appointment: Appointment) => void
   onStatusChange: (appointment: Appointment, status: AppointmentStatus) => void
   onReschedule: (appointment: Appointment, startAt: string, durationMinutes?: number) => void
+  onOpenDay: (date: string) => void
 }) {
   const today = new Date()
   const calendarRef = useRef<HTMLElement>(null)
@@ -152,6 +154,8 @@ export function WeekCalendar({
               <button
                 className={`week-day__header ${isSameDay(day, today) ? 'is-today' : ''}`}
                 onClick={() => onSelectDate(date)}
+                onDoubleClick={() => onOpenDay(date)}
+                title="Double-cliquer pour ouvrir la journée"
               >
                 <span>{format(day, 'EEE', { locale: fr })}</span>
                 <strong>{format(day, 'd')}</strong>

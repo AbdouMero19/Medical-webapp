@@ -21,7 +21,8 @@ export function MonthCalendar({
   onOpenPatient,
   onEdit,
   onStatusChange,
-  onReschedule
+  onReschedule,
+  onOpenWeek
 }: {
   days: Date[]
   selectedDate: string
@@ -33,6 +34,7 @@ export function MonthCalendar({
   onEdit: (appointment: Appointment) => void
   onStatusChange: (appointment: Appointment, status: AppointmentStatus) => void
   onReschedule: (appointment: Appointment, startAt: string) => void
+  onOpenWeek: () => void
 }) {
   const [draggedId, setDraggedId] = useState<string | null>(null)
   const [dropDate, setDropDate] = useState<string | null>(null)
@@ -42,7 +44,15 @@ export function MonthCalendar({
     : null
 
   return (
-    <section className="panel month-calendar">
+    <section
+      className="panel month-calendar"
+      title="Double-cliquer dans le mois pour ouvrir sa première semaine"
+      onDoubleClick={(event) => {
+        const target = event.target as HTMLElement
+        if (target.closest('.calendar-event, button, select')) return
+        onOpenWeek()
+      }}
+    >
       <div className="month-calendar__weekdays">
         {weekdays.map((day) => <span key={day}>{day}</span>)}
       </div>

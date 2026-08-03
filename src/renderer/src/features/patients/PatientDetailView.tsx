@@ -169,6 +169,19 @@ export function PatientDetailView({
         </div>
       </header>
 
+      {patient.isIncomplete && (
+        <div className="incomplete-record-alert">
+          <AlertCircle size={19} />
+          <div>
+            <strong>Dossier patient à compléter</strong>
+            <span>Seuls le prénom, le nom et le téléphone ont été renseignés lors de la prise de rendez-vous.</span>
+          </div>
+          <Button variant="secondary" size="sm" icon={<Edit3 size={14} />} onClick={() => setEditOpen(true)}>
+            Compléter maintenant
+          </Button>
+        </div>
+      )}
+
       {patient.hasMedicalAlert && isDoctorRole(role) && (
         <div className="medical-alert">
           <AlertCircle size={19} />

@@ -1,6 +1,7 @@
 export type Role = 'chief_doctor' | 'doctor' | 'assistant'
 export type AppointmentStatus =
   | 'scheduled'
+  | 'confirmed'
   | 'completed'
   | 'cancelled'
   | 'missed'
@@ -51,6 +52,7 @@ export interface PatientSummary {
   balanceMinor: number
   nextAppointment: string | null
   lastDoctorName: string | null
+  isIncomplete: boolean
   archivedAt: string | null
 }
 
@@ -62,6 +64,7 @@ export interface Appointment {
   patientName: string
   patientNumber: string
   phone: string
+  patientIncomplete: boolean
   startAt: string
   durationMinutes: number
   reason: string
@@ -237,11 +240,11 @@ export interface DashboardData {
   counts: {
     today: number
     waiting: number
+    confirmed: number
     completed: number
     missed: number
-    patients: number
+    lastAppointmentEndTime: string | null
   }
-  outstandingMinor: number
   backup: {
     configured: boolean
     lastSuccessAt: string | null
@@ -298,6 +301,7 @@ export interface PatientInput {
   firstName: string
   lastName: string
   phone: string
+  isComplete?: boolean
   email?: string
   dateOfBirth?: string | null
   gender?: string | null
@@ -314,6 +318,8 @@ export interface AppointmentInput {
   id?: string
   doctorId?: string
   patientId?: string | null
+  guestFirstName?: string
+  guestLastName?: string
   guestName?: string
   guestPhone?: string
   startAt: string

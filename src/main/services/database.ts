@@ -275,7 +275,7 @@ export class ClinicDatabase {
           SELECT a.start_at FROM appointments a
           WHERE a.patient_id = p.id
             AND a.start_at >= ?
-            AND a.status = 'scheduled'
+            AND a.status IN ('scheduled', 'confirmed')
             AND (? IS NULL OR a.doctor_id = ?)
           ORDER BY a.start_at ASC LIMIT 1
         ) AS next_appointment,
@@ -328,7 +328,7 @@ export class ClinicDatabase {
     return rows.map(this.mapPatientSummary)
   }
 
-  createPatient(input: PatientInput, actor: SessionUser): string {
+  createPatient(input: PatientInput, actor: SessionUser, forceIncomplete = false): string {
     const db = this.requireDb()
     const id = randomUUID()
     const timestamp = nowIso()
@@ -342,10 +342,10 @@ export class ClinicDatabase {
       INSERT INTO patients (
         id, patient_number, first_name, last_name, phone, email,
         date_of_birth, gender, address, occupation, emergency_contact,
-        allergies, chronic_conditions, medications, medical_notes,
+        allergies, chronic_conditions, medications, medical_notes, is_incomplete,
         created_by, created_at, updated_at
       ) VALUES (
-        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
       )
     `).run(
       id,
@@ -363,11 +363,15 @@ export class ClinicDatabase {
       actor.role !== 'assistant' ? cleanText(input.chronicConditions) : '',
       actor.role !== 'assistant' ? cleanText(input.medications) : '',
       actor.role !== 'assistant' ? cleanText(input.medicalNotes) : '',
+      forceIncomplete || input.isComplete === false ? 1 : 0,
       actor.id,
       timestamp,
       timestamp
     )
-    this.audit(actor.id, 'patient.create', 'patient', id, { patientNumber })
+    this.audit(actor.id, 'patient.create', 'patient', id, {
+      patientNumber,
+      incomplete: forceIncomplete || input.isComplete === false
+    })
     return id
   }
 
@@ -396,9 +400,10 @@ export class ClinicDatabase {
     const result = this.requireDb().prepare(`
       UPDATE patients SET
         ${fields.map(([column]) => `${column} = ?`).join(', ')},
+        is_incomplete = ?,
         updated_at = ?
       WHERE id = ? AND archived_at IS NULL
-    `).run(...fields.map(([, value]) => value), nowIso(), id)
+    `).run(...fields.map(([, value]) => value), input.isComplete === false ? 1 : 0, nowIso(), id)
     if (!result.changes) throw new Error('Patient introuvable ou archivé.')
     this.audit(actor.id, 'patient.update', 'patient', id, {
       fields: fields.map(([field]) => field)
@@ -445,7 +450,7 @@ export class ClinicDatabase {
           SELECT a.start_at FROM appointments a
           WHERE a.patient_id = p.id
             AND a.start_at >= ?
-            AND a.status = 'scheduled'
+            AND a.status IN ('scheduled', 'confirmed')
             AND (? IS NULL OR a.doctor_id = ?)
           ORDER BY a.start_at ASC LIMIT 1
         ) AS next_appointment,
@@ -520,6 +525,7 @@ export class ClinicDatabase {
         COALESCE(p.first_name || ' ' || p.last_name, a.guest_name) AS patient_name,
         CASE WHEN a.patient_id IS NULL THEN 'Sans dossier' ELSE p.patient_number END AS patient_number,
         COALESCE(p.phone, a.guest_phone, '') AS phone,
+        COALESCE(p.is_incomplete, 0) AS patient_incomplete,
         d.display_name AS doctor_name
       FROM appointments a
       LEFT JOIN patients p ON p.id = a.patient_id
@@ -537,19 +543,18 @@ export class ClinicDatabase {
     const existing = input.id
       ? db.prepare('SELECT id, doctor_id, start_at, calendar_order, status FROM appointments WHERE id = ?').get(input.id) as Row | undefined
       : null
-    if (existing && ['completed', 'missed'].includes(existing.status)) {
-      throw new Error('Un rendez-vous terminé ou absent ne peut plus être modifié.')
-    }
     if (existing && actor.role === 'doctor' && existing.doctor_id !== actor.id) {
       throw new Error('Vous ne pouvez modifier que vos propres rendez-vous.')
     }
     const doctorId = this.resolveDoctor(actor, input.doctorId || existing?.doctor_id)
     const duration = Math.max(10, Math.min(480, Number(input.durationMinutes) || 30))
-    const patientId = input.patientId || null
-    const guestName = patientId ? null : nullableText(input.guestName)
-    const guestPhone = patientId ? null : nullableText(input.guestPhone)
-    if (!patientId && !guestName) {
-      throw new Error('Indiquez le nom du patient sans dossier.')
+    let patientId = input.patientId || null
+    const legacyNameParts = cleanText(input.guestName).split(/\s+/).filter(Boolean)
+    const guestFirstName = cleanText(input.guestFirstName) || legacyNameParts[0] || ''
+    const guestLastName = cleanText(input.guestLastName) || legacyNameParts.slice(1).join(' ')
+    const guestPhone = cleanText(input.guestPhone)
+    if (!patientId && (!guestFirstName || !guestLastName || (!existing && !guestPhone))) {
+      throw new Error('Indiquez le prénom, le nom et le téléphone du patient.')
     }
     this.ensureNoAppointmentConflict(id, doctorId, input.startAt, duration)
     const targetDate = input.startAt.slice(0, 10)
@@ -557,65 +562,72 @@ export class ClinicDatabase {
       ? Number(existing.calendar_order || 0)
       : this.nextAppointmentOrder(targetDate)
 
-    if (existing) {
-      db.prepare(`
-        UPDATE appointments SET
-          doctor_id = ?, patient_id = ?, guest_name = ?, guest_phone = ?,
-          start_at = ?, duration_minutes = ?,
-          reason = ?, notes = ?, calendar_order = ?, updated_by = ?, updated_at = ?
-        WHERE id = ?
-      `).run(
-        doctorId,
-        patientId,
-        guestName,
-        guestPhone,
-        input.startAt,
-        duration,
-        cleanText(input.reason),
-        cleanText(input.notes),
-        calendarOrder,
-        actor.id,
-        nowIso(),
-        id
-      )
-      this.audit(actor.id, 'appointment.update', 'appointment', id, {
-        fields: ['patient', 'schedule', 'reason', 'notes']
-      })
-    } else {
-      const timestamp = nowIso()
-      db.prepare(`
-        INSERT INTO appointments (
-          id, doctor_id, patient_id, guest_name, guest_phone,
-          start_at, duration_minutes, reason, notes, calendar_order,
-          status, created_by, updated_by, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'scheduled', ?, ?, ?, ?)
-      `).run(
-        id,
-        doctorId,
-        patientId,
-        guestName,
-        guestPhone,
-        input.startAt,
-        duration,
-        cleanText(input.reason),
-        cleanText(input.notes),
-        calendarOrder,
-        actor.id,
-        actor.id,
-        timestamp,
-        timestamp
-      )
-      db.prepare(`
-        INSERT INTO appointment_status_history (
-          id, appointment_id, from_status, to_status, reason, changed_by, changed_at
-        ) VALUES (?, ?, NULL, 'scheduled', '', ?, ?)
-      `).run(randomUUID(), id, actor.id, timestamp)
-      this.audit(actor.id, 'appointment.create', 'appointment', id, {
-        startAt: input.startAt,
-        doctorId,
-        patientType: patientId ? 'registered' : 'without_record'
-      })
-    }
+    db.transaction(() => {
+      const createdIncompleteRecord = !patientId
+      if (!patientId) {
+        patientId = this.createPatient({
+          firstName: guestFirstName,
+          lastName: guestLastName,
+          phone: guestPhone
+        }, actor, true)
+      }
+
+      if (existing) {
+        db.prepare(`
+          UPDATE appointments SET
+            doctor_id = ?, patient_id = ?, guest_name = NULL, guest_phone = NULL,
+            start_at = ?, duration_minutes = ?,
+            reason = ?, notes = ?, calendar_order = ?, updated_by = ?, updated_at = ?
+          WHERE id = ?
+        `).run(
+          doctorId,
+          patientId,
+          input.startAt,
+          duration,
+          cleanText(input.reason),
+          cleanText(input.notes),
+          calendarOrder,
+          actor.id,
+          nowIso(),
+          id
+        )
+        this.audit(actor.id, 'appointment.update', 'appointment', id, {
+          fields: ['patient', 'schedule', 'reason', 'notes']
+        })
+      } else {
+        const timestamp = nowIso()
+        db.prepare(`
+          INSERT INTO appointments (
+            id, doctor_id, patient_id, guest_name, guest_phone,
+            start_at, duration_minutes, reason, notes, calendar_order,
+            status, created_by, updated_by, created_at, updated_at
+          ) VALUES (?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, 'scheduled', ?, ?, ?, ?)
+        `).run(
+          id,
+          doctorId,
+          patientId,
+          input.startAt,
+          duration,
+          cleanText(input.reason),
+          cleanText(input.notes),
+          calendarOrder,
+          actor.id,
+          actor.id,
+          timestamp,
+          timestamp
+        )
+        db.prepare(`
+          INSERT INTO appointment_status_history (
+            id, appointment_id, from_status, to_status, reason, changed_by, changed_at
+          ) VALUES (?, ?, NULL, 'scheduled', '', ?, ?)
+        `).run(randomUUID(), id, actor.id, timestamp)
+        this.audit(actor.id, 'appointment.create', 'appointment', id, {
+          startAt: input.startAt,
+          doctorId,
+          patientType: createdIncompleteRecord ? 'incomplete_record' : 'registered'
+        })
+      }
+    })()
     return id
   }
 
@@ -629,9 +641,6 @@ export class ClinicDatabase {
     const row = db.prepare('SELECT status, doctor_id FROM appointments WHERE id = ?')
       .get(id) as Row | undefined
     if (!row) throw new Error('Rendez-vous introuvable.')
-    if (['completed', 'missed'].includes(row.status)) {
-      throw new Error('Un rendez-vous terminé ou absent ne peut plus être modifié.')
-    }
     if (actor.role === 'doctor' && row.doctor_id !== actor.id) {
       throw new Error('Vous ne pouvez modifier que vos propres rendez-vous.')
     }
@@ -1535,7 +1544,6 @@ export class ClinicDatabase {
 
   dashboard(actor: SessionUser): DashboardData {
     const db = this.requireDb()
-    const doctorId = actor.role === 'doctor' ? actor.id : null
     const today = localDateIso()
     const tomorrowDate = new Date()
     tomorrowDate.setDate(tomorrowDate.getDate() + 1)
@@ -1544,24 +1552,6 @@ export class ClinicDatabase {
       `${localDateIso(tomorrowDate)}T00:00`,
       actor
     )
-    const patientCount = db.prepare(`
-      SELECT count(*) AS count FROM patients WHERE archived_at IS NULL
-    `).get() as Row
-    const balance = db.prepare(`
-      SELECT
-        COALESCE((
-          SELECT SUM(c.amount_minor) FROM charges c
-          LEFT JOIN visits v ON v.id = c.visit_id
-          LEFT JOIN treatments t ON t.id = c.treatment_id
-          WHERE c.voided_at IS NULL
-            AND (? IS NULL OR COALESCE(t.doctor_id, v.doctor_id) = ?)
-        ), 0)
-        - COALESCE((
-          SELECT SUM(amount_minor) FROM payments
-          WHERE voided_at IS NULL AND (? IS NULL OR doctor_id = ?)
-        ), 0)
-        AS balance
-    `).get(doctorId, doctorId, doctorId, doctorId) as Row
     const backup = db.prepare(`
       SELECT status, created_at
       FROM backup_history
@@ -1569,17 +1559,26 @@ export class ClinicDatabase {
     `).get() as Row | undefined
     const settings = this.getSettings()
 
+    const lastAppointmentEndTime = appointments
+      .filter((appointment) => !['cancelled', 'missed'].includes(appointment.status))
+      .map((appointment) => new Date(
+        new Date(appointment.startAt).getTime() + appointment.durationMinutes * 60_000
+      ))
+      .sort((a, b) => b.getTime() - a.getTime())[0]
+
     return {
       todayLabel: today,
       appointments,
       counts: {
         today: appointments.length,
         waiting: appointments.filter((a) => a.status === 'scheduled').length,
+        confirmed: appointments.filter((a) => a.status === 'confirmed').length,
         completed: appointments.filter((a) => a.status === 'completed').length,
         missed: appointments.filter((a) => a.status === 'missed').length,
-        patients: Number(patientCount.count)
+        lastAppointmentEndTime: lastAppointmentEndTime
+          ? `${String(lastAppointmentEndTime.getHours()).padStart(2, '0')}:${String(lastAppointmentEndTime.getMinutes()).padStart(2, '0')}`
+          : null
       },
-      outstandingMinor: Number(balance.balance),
       backup: {
         configured: settings.backupConfigured,
         lastSuccessAt: backup?.status === 'success' ? backup.created_at : null,
@@ -1757,6 +1756,7 @@ export class ClinicDatabase {
         p.first_name || ' ' || p.last_name AS patient_name,
         p.patient_number,
         p.phone,
+        p.is_incomplete AS patient_incomplete,
         d.display_name AS doctor_name
       FROM appointments a
       JOIN patients p ON p.id = a.patient_id
@@ -2063,6 +2063,7 @@ export class ClinicDatabase {
     balanceMinor: Number(row.balance_minor || 0),
     nextAppointment: row.next_appointment || null,
     lastDoctorName: row.last_doctor_name || null,
+    isIncomplete: Boolean(row.is_incomplete),
     archivedAt: row.archived_at || null
   })
 
@@ -2074,6 +2075,7 @@ export class ClinicDatabase {
     patientName: row.patient_name,
     patientNumber: row.patient_number,
     phone: row.phone,
+    patientIncomplete: Boolean(row.patient_incomplete),
     startAt: row.start_at,
     durationMinutes: row.duration_minutes,
     reason: row.reason,
@@ -2159,6 +2161,7 @@ export class ClinicDatabase {
         chronic_conditions TEXT NOT NULL DEFAULT '',
         medications TEXT NOT NULL DEFAULT '',
         medical_notes TEXT NOT NULL DEFAULT '',
+        is_incomplete INTEGER NOT NULL DEFAULT 0,
         created_by TEXT NOT NULL REFERENCES users(id),
         archived_at TEXT,
         archived_by TEXT REFERENCES users(id),
@@ -2404,6 +2407,11 @@ export class ClinicDatabase {
       }
     }
 
+    const patientColumns = db.pragma('table_info(patients)') as Row[]
+    if (!patientColumns.some((column) => column.name === 'is_incomplete')) {
+      db.exec(`ALTER TABLE patients ADD COLUMN is_incomplete INTEGER NOT NULL DEFAULT 0`)
+    }
+
     const treatmentColumns = db.pragma('table_info(treatments)') as Row[]
     if (!treatmentColumns.some((column) => column.name === 'procedure_id')) {
       db.exec(`ALTER TABLE treatments ADD COLUMN procedure_id TEXT REFERENCES procedures(id)`)
@@ -2506,7 +2514,7 @@ export class ClinicDatabase {
     db.exec(`
       UPDATE appointments
       SET status = 'scheduled'
-      WHERE status IN ('confirmed', 'arrived', 'in_progress')
+      WHERE status IN ('arrived', 'in_progress')
     `)
 
     const visitColumns = db.pragma('table_info(visits)') as Row[]

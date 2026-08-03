@@ -15,6 +15,7 @@ const emptyPatient: PatientInput = {
   firstName: '',
   lastName: '',
   phone: '',
+  isComplete: true,
   email: '',
   dateOfBirth: null,
   gender: null,
@@ -51,6 +52,7 @@ export function PatientForm({
           firstName: patient.firstName,
           lastName: patient.lastName,
           phone: patient.phone,
+          isComplete: !patient.isIncomplete,
           email: patient.email,
           dateOfBirth: patient.dateOfBirth,
           gender: patient.gender,
@@ -107,6 +109,24 @@ export function PatientForm({
       }
     >
       <form id="patient-form" className="stack-form" onSubmit={submit}>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={form.isComplete !== false}
+          aria-label="Dossier patient complet"
+          className={`patient-completion-switch ${form.isComplete !== false ? 'is-active' : ''}`}
+          onClick={() => update('isComplete', form.isComplete === false)}
+        >
+          <span className="patient-completion-switch__track"><i /></span>
+          <span>
+            <strong>{form.isComplete !== false ? 'Dossier complet' : 'Dossier à compléter'}</strong>
+            <small>
+              {form.isComplete !== false
+                ? 'Les informations nécessaires ont été vérifiées.'
+                : 'Le dossier restera signalé dans la liste et le calendrier.'}
+            </small>
+          </span>
+        </button>
         <div className="form-section">
           <span className="form-section__title">Identité et contact</span>
           <div className="form-grid form-grid--2">

@@ -212,6 +212,68 @@ describe('doctor ownership and role visibility', () => {
     expect(auditActions.some((action) => action.startsWith('user.'))).toBe(false)
   })
 
+  it('supports multiple chief doctors and creates provisional patient records from appointments', () => {
+    const secondChiefId = database.createUser({
+      username: 'chef-deux',
+      displayName: 'Chef Deux',
+      password: '1234',
+      role: 'chief_doctor'
+    }, chief.id)
+    expect(database.listUsers().filter((user) => user.role === 'chief_doctor').map((user) => user.id))
+      .toEqual(expect.arrayContaining([chief.id, secondChiefId]))
+
+    const appointmentId = database.saveAppointment({
+      doctorId: doctorA.id,
+      patientId: null,
+      guestFirstName: 'Samir',
+      guestLastName: 'Haddad',
+      guestPhone: '0770 44 55 66',
+      startAt: '2026-08-12T09:00',
+      durationMinutes: 30,
+      reason: ''
+    }, assistant)
+    const appointment = database.listAppointments(
+      '2026-08-12T00:00',
+      '2026-08-13T00:00',
+      assistant,
+      doctorA.id
+    ).find((item) => item.id === appointmentId)
+
+    expect(appointment).toMatchObject({
+      patientName: 'Samir Haddad',
+      phone: '0770 44 55 66',
+      patientIncomplete: true
+    })
+    expect(appointment?.patientId).toBeTruthy()
+    const provisionalPatient = database.getPatient(appointment!.patientId!, chief)
+    expect(provisionalPatient.isIncomplete).toBe(true)
+
+    database.updatePatient(provisionalPatient.id, {
+      firstName: provisionalPatient.firstName,
+      lastName: provisionalPatient.lastName,
+      phone: provisionalPatient.phone,
+      address: 'Alger',
+      isComplete: false
+    }, chief)
+    expect(database.getPatient(provisionalPatient.id, chief).isIncomplete).toBe(true)
+
+    database.updatePatient(provisionalPatient.id, {
+      firstName: provisionalPatient.firstName,
+      lastName: provisionalPatient.lastName,
+      phone: provisionalPatient.phone,
+      address: 'Alger',
+      isComplete: true
+    }, chief)
+    expect(database.getPatient(provisionalPatient.id, chief).isIncomplete).toBe(false)
+
+    const directPatientId = database.createPatient({
+      firstName: 'Direct',
+      lastName: 'Complet',
+      phone: ''
+    }, chief)
+    expect(database.getPatient(directPatientId, chief).isIncomplete).toBe(false)
+  })
+
   it('lets assistants record doctor-owned treatments, progress and payments', () => {
     const patientId = database.createPatient({
       firstName: 'Patient',
@@ -322,7 +384,7 @@ describe('doctor ownership and role visibility', () => {
     expect(statuses).toEqual(['cancelled', 'missed'])
   })
 
-  it('prevents completed and absent appointments from being modified', () => {
+  it('allows completed and absent appointments to be edited and moved', () => {
     const patientId = database.createPatient({
       firstName: 'Rendez-vous',
       lastName: 'Verrouille',
@@ -353,14 +415,97 @@ describe('doctor ownership and role visibility', () => {
         startAt,
         durationMinutes: 45,
         reason: 'Tentative de modification'
-      }, assistant)).toThrow(/ne peut plus .*modifi/)
+      }, assistant)).not.toThrow()
       expect(() => database.setAppointmentStatus(
         id,
         'scheduled',
         '',
         assistant
-      )).toThrow(/ne peut plus .*modifi/)
+      )).not.toThrow()
     }
+
+    const edited = database.listAppointments(
+      '2026-09-02T00:00',
+      '2026-09-03T00:00',
+      assistant,
+      doctorA.id
+    )
+    expect(edited.map((appointment) => ({
+      startAt: appointment.startAt,
+      durationMinutes: appointment.durationMinutes,
+      status: appointment.status
+    }))).toEqual([
+      { startAt: '2026-09-02T09:15', durationMinutes: 45, status: 'scheduled' },
+      { startAt: '2026-09-02T10:15', durationMinutes: 45, status: 'scheduled' }
+    ])
+  })
+
+  it('tracks confirmed appointments and the final dashboard end time', () => {
+    const now = new Date()
+    const today = [
+      now.getFullYear(),
+      String(now.getMonth() + 1).padStart(2, '0'),
+      String(now.getDate()).padStart(2, '0')
+    ].join('-')
+    const patientId = database.createPatient({
+      firstName: 'Planning',
+      lastName: 'Dashboard',
+      phone: ''
+    }, chief)
+    database.saveAppointment({
+      doctorId: doctorA.id,
+      patientId,
+      startAt: `${today}T09:00`,
+      durationMinutes: 30,
+      reason: 'En attente'
+    }, assistant)
+    const confirmedId = database.saveAppointment({
+      doctorId: doctorA.id,
+      patientId,
+      startAt: `${today}T10:00`,
+      durationMinutes: 45,
+      reason: 'Confirmé'
+    }, assistant)
+    const cancelledId = database.saveAppointment({
+      doctorId: doctorA.id,
+      patientId,
+      startAt: `${today}T18:00`,
+      durationMinutes: 60,
+      reason: 'Annulé'
+    }, assistant)
+    database.setAppointmentStatus(confirmedId, 'confirmed', '', assistant)
+    database.setAppointmentStatus(cancelledId, 'cancelled', '', assistant)
+    const tomorrowDate = new Date(now)
+    tomorrowDate.setDate(tomorrowDate.getDate() + 1)
+    const tomorrow = [
+      tomorrowDate.getFullYear(),
+      String(tomorrowDate.getMonth() + 1).padStart(2, '0'),
+      String(tomorrowDate.getDate()).padStart(2, '0')
+    ].join('-')
+    const confirmedPatientId = database.createPatient({
+      firstName: 'Confirmé',
+      lastName: 'À venir',
+      phone: ''
+    }, chief)
+    const futureConfirmedId = database.saveAppointment({
+      doctorId: doctorA.id,
+      patientId: confirmedPatientId,
+      startAt: `${tomorrow}T09:00`,
+      durationMinutes: 30,
+      reason: 'Confirmé à venir'
+    }, assistant)
+    database.setAppointmentStatus(futureConfirmedId, 'confirmed', '', assistant)
+
+    expect(database.dashboard(assistant).counts).toMatchObject({
+      today: 3,
+      waiting: 1,
+      confirmed: 1,
+      completed: 0,
+      missed: 0,
+      lastAppointmentEndTime: '10:45'
+    })
+    expect(database.listPatients('', false, assistant).find((patient) => patient.id === confirmedPatientId)?.nextAppointment)
+      .toBe(`${tomorrow}T09:00`)
   })
 
   it('supports one-price global treatments and treatment-level payments', () => {

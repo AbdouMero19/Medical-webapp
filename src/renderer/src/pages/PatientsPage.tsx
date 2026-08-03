@@ -129,6 +129,9 @@ export function PatientsPage({
                   <strong>{patient.lastName} {patient.firstName}</strong>
                   <small>
                     {patient.patientNumber}
+                    {patient.isIncomplete && (
+                      <em className="incomplete-patient-chip">À compléter</em>
+                    )}
                     {patient.hasMedicalAlert && (
                       <em><AlertCircle size={12} /> Alerte</em>
                     )}

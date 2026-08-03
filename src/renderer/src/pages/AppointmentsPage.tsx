@@ -127,6 +127,16 @@ export function AppointmentsPage({
     if (calendarView === 'day') setScrollToNowSignal((current) => current + 1)
   }
 
+  const openFirstWeekOfMonth = () => {
+    setSelectedDate(dateInputValue(startOfMonth(parseISO(selectedDate))))
+    setCalendarView('week')
+  }
+
+  const openDay = (date: string) => {
+    setSelectedDate(date)
+    setCalendarView('day')
+  }
+
   const openAppointmentPatient = (appointment: Appointment) => {
     if (appointment.patientId) {
       onOpenPatient(appointment.patientId)
@@ -233,7 +243,11 @@ export function AppointmentsPage({
             </Select>
           </label>
         )}
-        <div className="calendar-toolbar__title">
+        <div
+          className={`calendar-toolbar__title ${calendarView === 'month' ? 'is-drillable' : ''}`}
+          title={calendarView === 'month' ? 'Double-cliquer pour ouvrir la première semaine du mois' : undefined}
+          onDoubleClick={calendarView === 'month' ? openFirstWeekOfMonth : undefined}
+        >
           <strong>{periodTitle}</strong>
           <span>{appointments.length} rendez-vous</span>
         </div>
@@ -252,7 +266,11 @@ export function AppointmentsPage({
       </section>
 
       {calendarView === 'month' ? (
-        <MonthCalendar {...calendarProps} onAdd={(date) => addAppointment(date)} />
+        <MonthCalendar
+          {...calendarProps}
+          onAdd={(date) => addAppointment(date)}
+          onOpenWeek={openFirstWeekOfMonth}
+        />
       ) : calendarView === 'day' ? (
         <DayCalendar
           day={visibleDays[0]}
@@ -266,7 +284,7 @@ export function AppointmentsPage({
           onReschedule={(appointment, startAt) => void rescheduleAppointment(appointment, startAt)}
         />
       ) : (
-        <WeekCalendar {...calendarProps} />
+        <WeekCalendar {...calendarProps} onOpenDay={openDay} />
       )}
 
       <AppointmentForm

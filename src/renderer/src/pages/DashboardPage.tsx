@@ -2,40 +2,40 @@ import { useCallback, useEffect, useState } from 'react'
 import {
   AlertTriangle,
   ArrowRight,
+  BadgeCheck,
   CalendarCheck2,
   CheckCircle2,
   Clock3,
   DatabaseBackup,
   Plus,
-  UserRoundCheck,
-  UsersRound,
-  WalletCards
+  UserRoundCheck
 } from 'lucide-react'
-import type { AppointmentStatus, DashboardData } from '../../../shared/types'
+import type { Appointment, AppointmentStatus, DashboardData, SessionUser } from '../../../shared/types'
 import type { PageId } from '../components/layout/AppShell'
 import { Button } from '../components/ui/Button'
 import { EmptyState } from '../components/ui/EmptyState'
-import { StatusBadge } from '../components/ui/StatusBadge'
 import { useToast } from '../components/ui/Toast'
+import { AppointmentForm } from '../features/appointments/AppointmentForm'
+import { DashboardAppointmentRow } from '../features/appointments/DashboardAppointmentRow'
 import { errorMessage, unwrap } from '../lib/api'
 import {
   formatDateTime,
-  formatMoney,
-  formatTime,
   statusLabels
 } from '../lib/format'
 
-const quickStatuses: AppointmentStatus[] = [
-  'scheduled',
-  'completed',
-  'missed',
-  'cancelled'
-]
-
-export function DashboardPage({ onNavigate }: { onNavigate: (page: PageId) => void }) {
+export function DashboardPage({
+  onNavigate,
+  onOpenPatient,
+  user
+}: {
+  onNavigate: (page: PageId) => void
+  onOpenPatient: (patientId: string) => void
+  user: SessionUser
+}) {
   const notify = useToast()
   const [data, setData] = useState<DashboardData | null>(null)
   const [loading, setLoading] = useState(true)
+  const [editing, setEditing] = useState<Appointment | null>(null)
 
   const load = useCallback(async () => {
     try {
@@ -59,6 +59,40 @@ export function DashboardPage({ onNavigate }: { onNavigate: (page: PageId) => vo
       await load()
     } catch (error) {
       notify(errorMessage(error), 'error')
+    }
+  }
+
+  const openAppointmentPatient = (appointment: Appointment) => {
+    if (appointment.patientId) {
+      onOpenPatient(appointment.patientId)
+      return
+    }
+    notify('Ce rendez-vous n’est pas lié à un dossier patient.')
+  }
+
+  const reschedule = async (
+    appointment: Appointment,
+    startAt: string,
+    durationMinutes = appointment.durationMinutes
+  ) => {
+    if (appointment.startAt.slice(0, 16) === startAt && appointment.durationMinutes === durationMinutes) return
+    try {
+      unwrap(await window.clinic.saveAppointment({
+        id: appointment.id,
+        doctorId: appointment.doctorId,
+        patientId: appointment.patientId,
+        guestName: appointment.patientId ? '' : appointment.patientName,
+        guestPhone: appointment.patientId ? '' : appointment.phone,
+        startAt,
+        durationMinutes,
+        reason: appointment.reason,
+        notes: appointment.notes
+      }))
+      notify(`Rendez-vous déplacé à ${startAt.slice(11, 16)}.`)
+      await load()
+    } catch (error) {
+      notify(errorMessage(error), 'error')
+      await load()
     }
   }
 
@@ -91,18 +125,16 @@ export function DashboardPage({ onNavigate }: { onNavigate: (page: PageId) => vo
           <small>{data?.counts.completed ?? 0} rendez-vous terminé(s)</small>
         </article>
         <article className="metric-card">
-          <div className="metric-card__icon metric-card__icon--sand"><UsersRound size={21} /></div>
-          <span>Patients actifs</span>
-          <strong>{data?.counts.patients ?? '—'}</strong>
-          <small>Dossiers non archivés</small>
+          <div className="metric-card__icon metric-card__icon--sand"><BadgeCheck size={21} /></div>
+          <span>Rendez-vous confirmés</span>
+          <strong>{data?.counts.confirmed ?? '—'}</strong>
+          <small><BadgeCheck size={14} /> Confirmés pour aujourd’hui</small>
         </article>
         <article className="metric-card">
-          <div className="metric-card__icon metric-card__icon--coral"><WalletCards size={21} /></div>
-          <span>Reste à encaisser</span>
-          <strong className="metric-card__money">
-            {data ? formatMoney(data.outstandingMinor) : '—'}
-          </strong>
-          <small>Solde total des patients</small>
+          <div className="metric-card__icon metric-card__icon--coral"><Clock3 size={21} /></div>
+          <span>Fin du dernier traitement</span>
+          <strong>{data?.counts.lastAppointmentEndTime ?? '—'}</strong>
+          <small>Selon le planning actuel</small>
         </article>
       </section>
 
@@ -122,40 +154,14 @@ export function DashboardPage({ onNavigate }: { onNavigate: (page: PageId) => vo
               <div className="loading-list">{[1, 2, 3].map((item) => <i key={item} />)}</div>
             ) : data?.appointments.length ? (
               data.appointments.map((appointment) => (
-                <div className="schedule-row" key={appointment.id}>
-                  <div className="schedule-row__time">
-                    <strong>{formatTime(appointment.startAt)}</strong>
-                    <span>{appointment.durationMinutes} min</span>
-                  </div>
-                  <div className="schedule-row__line">
-                    <i />
-                  </div>
-                  <div className="schedule-row__patient">
-                    <strong>{appointment.patientName}</strong>
-                    <span>{appointment.reason || 'Consultation'}</span>
-                  </div>
-                  <StatusBadge status={appointment.status} />
-                  {!['completed', 'cancelled', 'missed'].includes(appointment.status) && (
-                    <select
-                      className="row-select"
-                      value=""
-                      aria-label="Changer le statut"
-                      onChange={(event) => {
-                        if (event.target.value) {
-                          void updateStatus(
-                            appointment.id,
-                            event.target.value as AppointmentStatus
-                          )
-                        }
-                      }}
-                    >
-                      <option value="">Action…</option>
-                      {quickStatuses.map((status) => (
-                        <option key={status} value={status}>{statusLabels[status]}</option>
-                      ))}
-                    </select>
-                  )}
-                </div>
+                <DashboardAppointmentRow
+                  key={appointment.id}
+                  appointment={appointment}
+                  onOpenPatient={openAppointmentPatient}
+                  onEdit={setEditing}
+                  onStatusChange={(selected, status) => void updateStatus(selected.id, status)}
+                  onReschedule={(selected, startAt, duration) => void reschedule(selected, startAt, duration)}
+                />
               ))
             ) : (
               <EmptyState
@@ -209,6 +215,15 @@ export function DashboardPage({ onNavigate }: { onNavigate: (page: PageId) => vo
           </article>
         </aside>
       </section>
+      <AppointmentForm
+        open={Boolean(editing)}
+        onClose={() => setEditing(null)}
+        onSaved={load}
+        appointment={editing}
+        initialDate={data?.todayLabel}
+        initialDoctorId={editing?.doctorId}
+        user={user}
+      />
     </div>
   )
 }

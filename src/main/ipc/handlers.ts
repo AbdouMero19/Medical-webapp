@@ -18,9 +18,10 @@ const appointmentDateTime = requiredText.refine(
   'Choisissez une heure par tranche de 15 minutes.'
 )
 const password = z.string().min(4, 'Le mot de passe doit contenir au moins 4 caractères.')
-const roleSchema = z.enum(['doctor', 'assistant'])
+const roleSchema = z.enum(['chief_doctor', 'doctor', 'assistant'])
 const statusSchema = z.enum([
   'scheduled',
+  'confirmed',
   'completed',
   'cancelled',
   'missed'
@@ -40,6 +41,7 @@ const patientSchema = z.object({
   firstName: requiredText,
   lastName: requiredText,
   phone: z.string().default(''),
+  isComplete: z.boolean().default(true),
   email: z.string().default(''),
   dateOfBirth: z.string().nullable().optional(),
   gender: z.string().nullable().optional(),
@@ -56,18 +58,28 @@ const appointmentSchema = z.object({
   id: z.string().uuid().optional(),
   doctorId: z.string().uuid().optional(),
   patientId: z.string().uuid().nullable().optional(),
+  guestFirstName: z.string().default(''),
+  guestLastName: z.string().default(''),
   guestName: z.string().default(''),
   guestPhone: z.string().default(''),
   startAt: appointmentDateTime,
   durationMinutes: z.number().int().min(10).max(480),
-  reason: requiredText,
+  reason: z.string().default(''),
   notes: z.string().default('')
 }).superRefine((input, context) => {
-  if (!input.patientId && !input.guestName.trim()) {
+  const hasSeparatedName = input.guestFirstName.trim() && input.guestLastName.trim()
+  if (!input.patientId && !hasSeparatedName && !input.guestName.trim()) {
     context.addIssue({
       code: 'custom',
-      path: ['guestName'],
-      message: 'Indiquez le nom du patient sans dossier.'
+      path: ['guestFirstName'],
+      message: 'Indiquez le prénom et le nom du patient.'
+    })
+  }
+  if (!input.patientId && !input.id && !input.guestPhone.trim()) {
+    context.addIssue({
+      code: 'custom',
+      path: ['guestPhone'],
+      message: 'Indiquez le numéro de téléphone du patient.'
     })
   }
 })

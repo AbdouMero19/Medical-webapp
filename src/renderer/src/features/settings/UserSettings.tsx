@@ -119,6 +119,7 @@ export function UserSettings() {
             <Select value={role} onChange={(event) => setRole(event.target.value as Role)}>
               <option value="assistant">Assistant(e)</option>
               <option value="doctor">Docteur</option>
+              <option value="chief_doctor">Chef docteur</option>
             </Select>
           </Field>
         </form>

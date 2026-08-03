@@ -91,7 +91,7 @@ export default function App() {
   }
 
   const pageContent = {
-    dashboard: <DashboardPage key={`dashboard-${navigationRevision}`} onNavigate={navigate} />,
+    dashboard: <DashboardPage key={`dashboard-${navigationRevision}`} onNavigate={navigate} onOpenPatient={openPatient} user={boot.session} />,
     appointments: <AppointmentsPage key={`appointments-${navigationRevision}`} user={boot.session} onOpenPatient={openPatient} />,
     patients: <PatientsPage key={`patients-${navigationRevision}`} user={boot.session} initialPatientId={patientTargetId} />,
     archive: <ArchivePage key={`archive-${navigationRevision}`} />,

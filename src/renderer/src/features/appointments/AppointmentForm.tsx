@@ -26,6 +26,14 @@ function quarterHourDateTime(value: string): string {
   return dateTimeInputValue(date)
 }
 
+function splitPatientName(value: string): { firstName: string; lastName: string } {
+  const parts = value.trim().split(/\s+/).filter(Boolean)
+  return {
+    firstName: parts[0] || '',
+    lastName: parts.slice(1).join(' ')
+  }
+}
+
 export function AppointmentForm({
   open,
   onClose,
@@ -56,6 +64,8 @@ export function AppointmentForm({
   const [form, setForm] = useState<AppointmentInput>({
     patientId: null,
     doctorId: defaultDoctorId,
+    guestFirstName: '',
+    guestLastName: '',
     guestName: '',
     guestPhone: '',
     startAt: dateTimeInputValue(),
@@ -74,11 +84,14 @@ export function AppointmentForm({
     })
     if (appointment) {
       const mode = appointment.patientId ? 'registered' : 'without_record'
+      const legacyGuest = splitPatientName(appointment.patientName)
       setPatientMode(mode)
       setForm({
         id: appointment.id,
         doctorId: appointment.doctorId,
         patientId: appointment.patientId,
+        guestFirstName: mode === 'without_record' ? legacyGuest.firstName : '',
+        guestLastName: mode === 'without_record' ? legacyGuest.lastName : '',
         guestName: mode === 'without_record' ? appointment.patientName : '',
         guestPhone: mode === 'without_record' ? appointment.phone : '',
         startAt: quarterHourDateTime(appointment.startAt),
@@ -93,6 +106,8 @@ export function AppointmentForm({
       setForm({
         patientId: null,
         doctorId: defaultDoctorId,
+        guestFirstName: '',
+        guestLastName: '',
         guestName: '',
         guestPhone: '',
         startAt: initialStartAt || `${initialDate || dateTimeInputValue().slice(0, 10)}T${time}`,
@@ -123,6 +138,8 @@ export function AppointmentForm({
     setForm((current) => ({
       ...current,
       patientId: null,
+      guestFirstName: '',
+      guestLastName: '',
       guestName: '',
       guestPhone: ''
     }))
@@ -191,8 +208,8 @@ export function AppointmentForm({
               className={patientMode === 'without_record' ? 'is-active' : ''}
               onClick={() => changePatientMode('without_record')}
             >
-              Patient sans dossier
-              <small>Enregistrer uniquement son nom et son téléphone</small>
+            Patient sans dossier
+              <small>Créer un dossier provisoire à compléter</small>
             </button>
           </div>
         </fieldset>
@@ -214,20 +231,29 @@ export function AppointmentForm({
           </Field>
         ) : (
           <div className="form-grid form-grid--2">
-            <Field label="Nom complet" required>
+            <Field label="Prénom" required>
               <Input
-                value={form.guestName || ''}
-                onChange={(event) => update('guestName', event.target.value)}
-                placeholder="Ex. Amine Benali"
+                value={form.guestFirstName || ''}
+                onChange={(event) => update('guestFirstName', event.target.value)}
+                placeholder="Ex. Amine"
                 required
               />
             </Field>
-            <Field label="Téléphone">
+            <Field label="Nom" required>
+              <Input
+                value={form.guestLastName || ''}
+                onChange={(event) => update('guestLastName', event.target.value)}
+                placeholder="Ex. Benali"
+                required
+              />
+            </Field>
+            <Field label="Téléphone" required>
               <Input
                 type="tel"
                 value={form.guestPhone || ''}
                 onChange={(event) => update('guestPhone', event.target.value)}
                 placeholder="Ex. 0550 00 00 00"
+                required
               />
             </Field>
           </div>
@@ -257,12 +283,11 @@ export function AppointmentForm({
             </Select>
           </Field>
         </div>
-        <Field label="Motif de la visite" required>
+        <Field label="Motif de la visite (optionnel)">
           <Input
             value={form.reason}
             onChange={(event) => update('reason', event.target.value)}
             placeholder="Consultation, contrôle, douleur…"
-            required
           />
         </Field>
         <Field label="Note interne">

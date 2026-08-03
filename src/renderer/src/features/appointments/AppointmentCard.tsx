@@ -6,11 +6,11 @@ import { formatTime, statusLabels } from '../../lib/format'
 
 const availableStatuses: AppointmentStatus[] = [
   'scheduled',
+  'confirmed',
   'completed',
   'missed',
   'cancelled'
 ]
-const finalStatuses: AppointmentStatus[] = ['completed', 'cancelled', 'missed']
 const hours = Array.from({ length: 24 }, (_, hour) => String(hour).padStart(2, '0'))
 const minutes = ['00', '15', '30', '45']
 const standardDurations = [15, 30, 45, 60, 90, 120]
@@ -36,8 +36,6 @@ export function AppointmentCard({
   const [hour, setHour] = useState(appointment.startAt.slice(11, 13))
   const [minute, setMinute] = useState(appointment.startAt.slice(14, 16))
   const [duration, setDuration] = useState(appointment.durationMinutes)
-  const movable = !finalStatuses.includes(appointment.status)
-  const locked = ['completed', 'missed'].includes(appointment.status)
   const initials = appointment.patientName
     .split(' ')
     .filter(Boolean)
@@ -61,18 +59,15 @@ export function AppointmentCard({
   return (
     <article
       className={`appointment-card appointment-card--week ${editingTime ? 'appointment-card--editing-time' : ''}`}
-      draggable={movable && !editingTime}
+      draggable={!editingTime}
       onDragStart={(event) => onDragStart(appointment, event)}
       onDragEnd={onDragEnd}
     >
       <button
         type="button"
         className="appointment-card__time appointment-card__time-button"
-        title={locked ? 'Ce rendez-vous ne peut plus être modifié' : 'Modifier l’heure et la durée'}
-        disabled={locked}
-        onClick={() => {
-          if (!locked) setEditingTime((current) => !current)
-        }}
+        title="Modifier l’heure et la durée"
+        onClick={() => setEditingTime((current) => !current)}
       >
         <strong>{formatTime(appointment.startAt)}</strong>
         <span><Clock3 size={13} /> {appointment.durationMinutes} min</span>
@@ -87,7 +82,8 @@ export function AppointmentCard({
         <span className="appointment-card__main">
           <span>
             <strong>{appointment.patientName}</strong>
-            <em className={!appointment.patientId ? 'guest-record-label' : ''}>{appointment.patientNumber}</em>
+            <em>{appointment.patientNumber}</em>
+            {appointment.patientIncomplete && <em className="incomplete-record-label">À compléter</em>}
           </span>
           <p>{appointment.reason || 'Consultation'}</p>
           <small>Dr. {appointment.doctorName}</small>
@@ -96,24 +92,20 @@ export function AppointmentCard({
       </button>
       <StatusBadge status={appointment.status} />
       <div className="appointment-card__actions">
-        {!finalStatuses.includes(appointment.status) && (
-          <select
-            className="row-select"
-            aria-label={`Changer le statut de ${appointment.patientName}`}
-            value=""
-            onChange={(event) => {
-              if (event.target.value) onStatusChange(appointment, event.target.value as AppointmentStatus)
-            }}
-          >
-            <option value="">Changer le statut…</option>
-            {availableStatuses.map((status) => <option key={status} value={status}>{statusLabels[status]}</option>)}
-          </select>
-        )}
-        {!locked && (
-          <button className="icon-button" title="Modifier" onClick={() => onEdit(appointment)}>
-            <Edit3 size={17} />
-          </button>
-        )}
+        <select
+          className="row-select"
+          aria-label={`Changer le statut de ${appointment.patientName}`}
+          value=""
+          onChange={(event) => {
+            if (event.target.value) onStatusChange(appointment, event.target.value as AppointmentStatus)
+          }}
+        >
+          <option value="">Changer le statut…</option>
+          {availableStatuses.map((status) => <option key={status} value={status}>{statusLabels[status]}</option>)}
+        </select>
+        <button className="icon-button" title="Modifier" onClick={() => onEdit(appointment)}>
+          <Edit3 size={17} />
+        </button>
       </div>
 
       {editingTime && (

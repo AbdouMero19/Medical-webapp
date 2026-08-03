@@ -13,7 +13,7 @@ const HOUR_HEIGHT = 64
 const DAY_MINUTES = 24 * 60
 const slots = Array.from({ length: 96 }, (_, index) => index * 15)
 const hours = Array.from({ length: 24 }, (_, hour) => hour)
-const blockingStatuses = new Set(['scheduled'])
+const blockingStatuses = new Set(['scheduled', 'confirmed'])
 
 function timeAt(date: string, minutes: number): string {
   const hour = String(Math.floor(minutes / 60)).padStart(2, '0')
