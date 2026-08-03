@@ -5,11 +5,12 @@ It is built with Electron, React, TypeScript and SQLite compiled to WebAssembly.
 
 ## Included in this MVP
 
-- Doctor and assistant accounts with enforced permissions
-- Daily dashboard and appointment scheduling
+- Chief doctor, doctor and assistant accounts with enforced permissions
+- Doctor-owned appointment scheduling with per-doctor day and week calendars
 - Appointment rescheduling, cancellation, completion and missed-visit tracking
 - Patient search, medical history and soft archives
-- Multi-appointment treatment plans with per-tooth procedures or one-price global care
+- Doctor-assigned treatment plans that assistants can record, with per-tooth procedures or one-price global care
+- Patient care-team summaries showing previous and active treating doctors
 - Treatment progress, completion status and optional follow-up scheduling
 - Cash-payment ledger with per-treatment or per-tooth allocation
 - Append-only activity log for consultation and modification events

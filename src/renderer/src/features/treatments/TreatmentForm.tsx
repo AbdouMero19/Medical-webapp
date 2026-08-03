@@ -48,7 +48,7 @@ export function TreatmentForm({
   const [doctors, setDoctors] = useState<PublicUser[]>([])
   const [saving, setSaving] = useState(false)
   const [title, setTitle] = useState('')
-  const [doctorId, setDoctorId] = useState(user.id)
+  const [doctorId, setDoctorId] = useState(user.role === 'assistant' ? '' : user.id)
   const [diagnosis, setDiagnosis] = useState('')
   const [description, setDescription] = useState('')
   const [scope, setScope] = useState<TreatmentScope>('selected')
@@ -63,12 +63,12 @@ export function TreatmentForm({
     void window.clinic.listProcedures().then((result) => {
       if (result.ok) setProcedures(result.data)
     })
-    if (user.role === 'chief_doctor') {
+    if (user.role !== 'doctor') {
       void window.clinic.listDoctors().then((result) => {
         if (result.ok) setDoctors(result.data)
       })
     }
-    setDoctorId(treatment?.doctorId || user.id)
+    setDoctorId(treatment?.doctorId || (user.role === 'assistant' ? '' : user.id))
     setTitle(treatment?.title || '')
     setDiagnosis(treatment?.diagnosis || '')
     setDescription(treatment?.description || '')
@@ -213,9 +213,10 @@ export function TreatmentForm({
               <Input type="date" value={startedAt} onChange={(event) => setStartedAt(event.target.value)} required />
             </Field>
           </div>
-          {user.role === 'chief_doctor' && (
+          {user.role !== 'doctor' && (
             <Field label="Docteur responsable" required>
               <Select value={doctorId} onChange={(event) => setDoctorId(event.target.value)} required>
+                <option value="">Sélectionner un docteur…</option>
                 {doctors.map((doctor) => (
                   <option key={doctor.id} value={doctor.id}>{doctor.displayName}{doctor.role === 'chief_doctor' ? ' · Chef docteur' : ''}</option>
                 ))}

@@ -226,7 +226,7 @@ export function TreatmentProgressForm({
             <div className="follow-up-details">
               <div className="form-grid form-grid--2">
                 <Field label="Date" required><Input type="date" value={nextDate} onChange={(event) => setNextDate(event.target.value)} required /></Field>
-                <Field label="Heure" required><Input type="time" value={nextTime} onChange={(event) => setNextTime(event.target.value)} required /></Field>
+                <Field label="Heure" required><Input type="time" step={900} value={nextTime} onChange={(event) => setNextTime(event.target.value)} required /></Field>
               </div>
               <div className="form-grid form-grid--2">
                 <Field label="Durée"><Select value={nextDuration} onChange={(event) => setNextDuration(Number(event.target.value))}>{[15, 20, 30, 45, 60, 90].map((duration) => <option key={duration} value={duration}>{duration} min</option>)}</Select></Field>

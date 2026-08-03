@@ -86,9 +86,43 @@ describe('doctor ownership and role visibility', () => {
       reason: 'Consultation'
     }, assistant)
 
+    database.saveAppointment({
+      doctorId: doctorB.id,
+      patientId,
+      startAt: '2026-08-10T09:00',
+      durationMinutes: 30,
+      reason: 'Deuxième avis'
+    }, assistant)
+
+    expect(() => database.saveAppointment({
+      doctorId: doctorA.id,
+      patientId,
+      startAt: '2026-08-10T09:15',
+      durationMinutes: 30,
+      reason: 'Chevauchement même docteur'
+    }, assistant)).toThrow('chevauche')
+
     expect(database.listAppointments('2026-08-10T00:00', '2026-08-11T00:00', doctorA)).toHaveLength(1)
-    expect(database.listAppointments('2026-08-10T00:00', '2026-08-11T00:00', doctorB)).toHaveLength(0)
-    expect(database.listAppointments('2026-08-10T00:00', '2026-08-11T00:00', chief)).toHaveLength(1)
+    expect(database.listAppointments('2026-08-10T00:00', '2026-08-11T00:00', doctorB)).toHaveLength(1)
+    expect(database.listAppointments('2026-08-10T00:00', '2026-08-11T00:00', chief)).toHaveLength(2)
+    expect(database.listAppointments(
+      '2026-08-10T00:00',
+      '2026-08-11T00:00',
+      assistant,
+      doctorA.id
+    )).toHaveLength(1)
+    expect(database.listAppointments(
+      '2026-08-10T00:00',
+      '2026-08-11T00:00',
+      chief,
+      doctorB.id
+    )[0].doctorId).toBe(doctorB.id)
+    expect(database.listAppointments(
+      '2026-08-10T00:00',
+      '2026-08-11T00:00',
+      doctorA,
+      doctorB.id
+    )[0].doctorId).toBe(doctorA.id)
 
     const treatmentId = database.saveTreatment({
       patientId,
@@ -156,7 +190,13 @@ describe('doctor ownership and role visibility', () => {
     expect(doctorBView.payments).toHaveLength(0)
     expect(chiefView.treatments[0].doctorName).toBe('Docteur A')
     expect(chiefView.payments[0].doctorName).toBe('Docteur A')
-    expect(assistantView.treatments[0].progress).toHaveLength(0)
+    expect(assistantView.treatments[0].progress).toHaveLength(1)
+    expect(assistantView.treatments[0].diagnosis).toBe('Carie')
+    expect(assistantView.careTeam[0]).toMatchObject({
+      id: doctorA.id,
+      displayName: 'Docteur A',
+      treatmentCount: 1
+    })
     expect(assistantView.payments).toHaveLength(1)
 
     const auditActions = database.listAudit().map((event) => event.action)
@@ -166,6 +206,83 @@ describe('doctor ownership and role visibility', () => {
     expect(auditActions).toContain('payment.create')
     expect(auditActions.some((action) => action.startsWith('patient.'))).toBe(false)
     expect(auditActions.some((action) => action.startsWith('user.'))).toBe(false)
+  })
+
+  it('lets assistants record doctor-owned treatments, progress and payments', () => {
+    const patientId = database.createPatient({
+      firstName: 'Patient',
+      lastName: 'Assistante',
+      phone: ''
+    }, assistant)
+    const treatmentId = database.saveTreatment({
+      patientId,
+      doctorId: doctorB.id,
+      title: 'Composite 26',
+      diagnosis: 'Carie occlusale',
+      description: 'Restauration planifiée',
+      scope: 'selected',
+      startedAt: '2026-08-12',
+      teeth: [{
+        toothCode: '26',
+        procedureName: 'Composite',
+        plannedPriceMinor: 150000,
+        notes: 'Face occlusale'
+      }]
+    }, assistant)
+    let detail = database.getPatient(patientId, assistant)
+    expect(detail.treatments[0]).toMatchObject({
+      id: treatmentId,
+      doctorId: doctorB.id,
+      doctorName: 'Docteur B',
+      diagnosis: 'Carie occlusale'
+    })
+    expect(detail.careTeam).toEqual([expect.objectContaining({
+      id: doctorB.id,
+      treatmentCount: 1,
+      activeTreatmentCount: 1
+    })])
+
+    const treatmentToothId = detail.treatments[0].teeth[0].id
+    database.addTreatmentProgress({
+      treatmentId,
+      progressDate: '2026-08-12',
+      generalNotes: 'Soin saisi par l’assistante',
+      statusAfter: 'completed',
+      teeth: [{
+        treatmentToothId,
+        toothCode: '26',
+        notes: 'Composite posé',
+        statusAfter: 'completed'
+      }]
+    }, assistant)
+    database.recordPayment(
+      patientId,
+      doctorB.id,
+      50000,
+      '2026-08-12',
+      'Espèces',
+      [{ treatmentId, toothCode: '26', amountMinor: 50000 }],
+      assistant
+    )
+
+    detail = database.getPatient(patientId, assistant)
+    expect(detail.treatments[0].progress[0]).toMatchObject({
+      doctorId: doctorB.id,
+      doctorName: 'Docteur B',
+      generalNotes: 'Soin saisi par l’assistante'
+    })
+    expect(detail.payments[0]).toMatchObject({
+      doctorId: doctorB.id,
+      createdByName: 'Assistante Test'
+    })
+    expect(detail.careTeam[0]).toMatchObject({
+      id: doctorB.id,
+      activeTreatmentCount: 0,
+      lastTreatmentAt: '2026-08-12'
+    })
+    expect(database.listPatients('', false, assistant)[0].lastDoctorName).toBe('Docteur B')
+    const progressAudit = database.listAudit().find((event) => event.action === 'treatment.progress')
+    expect(progressAudit?.actorName).toBe('Assistante Test')
   })
 
   it('supports one-price global treatments and treatment-level payments', () => {

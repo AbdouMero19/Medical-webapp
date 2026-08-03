@@ -707,7 +707,14 @@ h3,
 }
 
 .select {
+  min-height: 44px;
   padding-right: 30px;
+  font-size: 13px;
+}
+
+select option {
+  padding: 7px 10px;
+  font-size: 13px;
 }
 
 .form-grid {
@@ -717,6 +724,12 @@ h3,
 
 .form-grid--2 {
   grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.appointment-schedule-grid {
+  display: grid;
+  grid-template-columns: minmax(135px, 1.3fr) minmax(80px, 0.65fr) minmax(80px, 0.65fr) minmax(120px, 1fr);
+  gap: 11px;
 }
 
 .form-section {
@@ -1304,11 +1317,11 @@ h3,
 .status--missed { color: #8b6940; background: #f3ebe0; }
 
 .row-select {
-  width: 118px;
-  height: 30px;
-  padding: 0 8px;
+  width: 136px;
+  height: 34px;
+  padding: 0 9px;
   color: var(--muted);
-  font-size: 9px;
+  font-size: 11px;
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -1462,6 +1475,23 @@ h3,
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.calendar-doctor-filter {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 190px;
+  color: var(--brand);
+}
+
+.calendar-doctor-filter .select {
+  min-width: 165px;
+  height: 35px;
+  padding-top: 0;
+  padding-bottom: 0;
+  background-color: var(--brand-soft);
+  border-color: #cbe0d8;
 }
 
 .calendar-view-toggle {
@@ -1876,7 +1906,7 @@ h3,
 .data-table__head,
 .data-table__row {
   display: grid;
-  grid-template-columns: minmax(230px, 1.35fr) minmax(130px, 0.8fr) minmax(170px, 1fr) 120px 25px;
+  grid-template-columns: minmax(210px, 1.3fr) minmax(120px, 0.72fr) minmax(160px, 0.95fr) minmax(125px, 0.72fr) 110px 25px;
   align-items: center;
   gap: 18px;
   padding: 0 18px;
@@ -2226,6 +2256,64 @@ h3,
 
 .mini-panel > span:last-child { color: var(--muted); font-size: 9px; }
 
+.care-team-card {
+  overflow: hidden;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-sm);
+}
+
+.care-team-card > header {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 14px 15px 11px;
+  border-bottom: 1px solid var(--line);
+}
+
+.care-team-card > header > span {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  color: var(--brand);
+  background: var(--brand-soft);
+  border-radius: 9px;
+}
+
+.care-team-card h3 { font-size: 10px; }
+.care-team-card header p,
+.care-team-empty { color: var(--muted); font-size: 8px; }
+.care-team-card header p { margin-top: 2px; }
+.care-team-empty { padding: 14px 15px; line-height: 1.45; }
+
+.care-team-list { display: grid; }
+.care-team-list > div {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 11px 14px;
+  border-bottom: 1px solid #edf0ef;
+}
+.care-team-list > div:last-child { border-bottom: 0; }
+.care-team-list > div > div { display: flex; min-width: 0; flex-direction: column; gap: 2px; }
+.care-team-list strong { overflow: hidden; font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
+.care-team-list small { color: var(--muted); font-size: 7px; }
+
+.care-team-avatar {
+  display: grid;
+  place-items: center;
+  flex: 0 0 31px;
+  height: 31px;
+  color: var(--brand-dark);
+  font-size: 8px;
+  font-weight: 800;
+  background: var(--mint);
+  border-radius: 9px;
+  text-transform: uppercase;
+}
+
 .archive-action {
   display: flex;
   align-items: center;
@@ -2489,10 +2577,6 @@ h3,
 }
 
 .dental-chart {
-  --tooth-fill: #fff;
-  --tooth-stroke: #71857e;
-  --tooth-detail: #aebdb8;
-  --tooth-pulp: #df705b;
   overflow-x: auto;
   padding: 14px 16px 16px;
   background: #fbfcfc;
@@ -2552,10 +2636,6 @@ h3,
   transform: translateY(-2px);
 }
 .dental-tooth.is-selected {
-  --tooth-fill: #cbe7dc;
-  --tooth-stroke: var(--brand);
-  --tooth-detail: #75a999;
-  --tooth-pulp: #bf6758;
   color: var(--brand-dark);
   background: rgba(220, 239, 232, 0.66);
   border-color: transparent;
@@ -2592,47 +2672,33 @@ h3,
 .dental-chart__midline i { width: 5px; height: 5px; background: var(--brand); border-radius: 50%; }
 
 .tooth-icon {
+  --tooth-mirror: 1;
+  --tooth-rotation: 0deg;
+  --tooth-scale: 1;
   display: block;
   width: 38px;
   height: 72px;
-  overflow: visible;
-  filter: drop-shadow(0 1px 0 rgba(29, 65, 54, 0.05));
+  object-fit: contain;
+  filter: drop-shadow(0 1px 1px rgba(29, 65, 54, 0.12));
+  transform: rotate(var(--tooth-rotation)) scaleX(var(--tooth-mirror)) scale(var(--tooth-scale));
+  transform-origin: center;
   transition: transform 140ms ease, filter 140ms ease;
+  user-select: none;
 }
 .tooth-icon--molar { width: 43px; }
 .tooth-icon--premolar { width: 38px; }
 .tooth-icon--canine { width: 35px; }
 .tooth-icon--incisor { width: 33px; }
-.dental-tooth:hover .tooth-icon { transform: scale(1.035); filter: drop-shadow(0 2px 1px rgba(29, 65, 54, 0.09)); }
-.tooth-icon__root,
-.tooth-icon__crown {
-  fill: var(--tooth-fill, #fffefc);
-  stroke: var(--tooth-stroke, #9caea8);
-  stroke-width: 1.15;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  vector-effect: non-scaling-stroke;
-}
-.tooth-icon__detail {
-  fill: none;
-  stroke: var(--tooth-detail, #c7d2ce);
-  stroke-width: 0.8;
-  stroke-linecap: round;
-  vector-effect: non-scaling-stroke;
-}
-.tooth-icon__pulp {
-  fill: none;
-  stroke: var(--tooth-pulp, #dc806d);
-  stroke-width: 1.35;
-  stroke-linecap: round;
-  opacity: 0.82;
-  vector-effect: non-scaling-stroke;
+.tooth-icon.is-lower { --tooth-rotation: 180deg; }
+.tooth-icon.is-mirrored { --tooth-mirror: -1; }
+.dental-tooth:hover .tooth-icon {
+  --tooth-scale: 1.035;
+  filter: drop-shadow(0 2px 2px rgba(29, 65, 54, 0.16));
 }
 .tooth-icon.is-selected {
-  --tooth-fill: #cbe7dc;
-  --tooth-stroke: var(--brand);
-  --tooth-detail: #75a999;
-  --tooth-pulp: #bf6758;
+  filter:
+    drop-shadow(0 0 1px rgba(47, 126, 104, 0.9))
+    drop-shadow(0 2px 2px rgba(29, 65, 54, 0.16));
 }
 
 .treatment-procedure-heading {

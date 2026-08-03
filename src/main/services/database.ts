@@ -278,7 +278,22 @@ export class ClinicDatabase {
             AND a.status IN ('scheduled', 'confirmed')
             AND (? IS NULL OR a.doctor_id = ?)
           ORDER BY a.start_at ASC LIMIT 1
-        ) AS next_appointment
+        ) AS next_appointment,
+        (
+          SELECT d.display_name
+          FROM treatments t
+          JOIN users d ON d.id = t.doctor_id
+          WHERE t.patient_id = p.id
+            AND (? IS NULL OR t.doctor_id = ?)
+          ORDER BY
+            COALESCE(
+              (SELECT MAX(v.visit_date) FROM visits v WHERE v.treatment_id = t.id),
+              t.started_at,
+              substr(t.created_at, 1, 10)
+            ) DESC,
+            t.created_at DESC
+          LIMIT 1
+        ) AS last_doctor_name
       FROM patients p
       WHERE
         (${archived ? 'p.archived_at IS NOT NULL' : 'p.archived_at IS NULL'})
@@ -298,6 +313,8 @@ export class ClinicDatabase {
       doctorId,
       doctorId,
       nowIso(),
+      doctorId,
+      doctorId,
       doctorId,
       doctorId,
       term,
@@ -431,7 +448,22 @@ export class ClinicDatabase {
             AND a.status IN ('scheduled', 'confirmed')
             AND (? IS NULL OR a.doctor_id = ?)
           ORDER BY a.start_at ASC LIMIT 1
-        ) AS next_appointment
+        ) AS next_appointment,
+        (
+          SELECT d.display_name
+          FROM treatments t
+          JOIN users d ON d.id = t.doctor_id
+          WHERE t.patient_id = p.id
+            AND (? IS NULL OR t.doctor_id = ?)
+          ORDER BY
+            COALESCE(
+              (SELECT MAX(v.visit_date) FROM visits v WHERE v.treatment_id = t.id),
+              t.started_at,
+              substr(t.created_at, 1, 10)
+            ) DESC,
+            t.created_at DESC
+          LIMIT 1
+        ) AS last_doctor_name
       FROM patients p WHERE p.id = ?
     `).get(
       doctorId,
@@ -439,6 +471,8 @@ export class ClinicDatabase {
       doctorId,
       doctorId,
       nowIso(),
+      doctorId,
+      doctorId,
       doctorId,
       doctorId,
       id
@@ -449,6 +483,7 @@ export class ClinicDatabase {
     const payments = this.listPaymentsForPatient(id, actor)
     const charges = this.listChargesForPatient(id, actor)
     const treatments = this.listTreatmentsForPatient(id, actor)
+    const careTeam = this.listPatientCareTeam(id, actor)
 
     return {
       ...this.mapPatientSummary(row),
@@ -460,6 +495,7 @@ export class ClinicDatabase {
       chronicConditions: actor.role !== 'assistant' ? row.chronic_conditions : '',
       medications: actor.role !== 'assistant' ? row.medications : '',
       medicalNotes: actor.role !== 'assistant' ? row.medical_notes : '',
+      careTeam,
       appointments,
       treatments,
       payments,
@@ -467,8 +503,17 @@ export class ClinicDatabase {
     }
   }
 
-  listAppointments(from: string, to: string, actor: SessionUser): Appointment[] {
-    const doctorId = actor.role === 'doctor' ? actor.id : null
+  listAppointments(
+    from: string,
+    to: string,
+    actor: SessionUser,
+    requestedDoctorId?: string | null
+  ): Appointment[] {
+    const doctorId = actor.role === 'doctor'
+      ? actor.id
+      : requestedDoctorId
+        ? this.resolveDoctor(actor, requestedDoctorId)
+        : null
     const rows = this.requireDb().prepare(`
       SELECT
         a.*,
@@ -615,18 +660,18 @@ export class ClinicDatabase {
     if (existing && actor.role === 'doctor' && existing.doctor_id !== actor.id) {
       throw new Error('Vous ne pouvez modifier que vos propres traitements.')
     }
-    if (existing && existing.scope !== input.scope) {
-      const hasHistory = db.prepare(`
+    const hasHistory = existing
+      ? Boolean(db.prepare(`
         SELECT 1 AS used FROM visits WHERE treatment_id = ?
         UNION ALL
         SELECT 1 AS used FROM charges WHERE treatment_id = ?
         UNION ALL
         SELECT 1 AS used FROM payment_allocations WHERE treatment_id = ?
         LIMIT 1
-      `).get(existing.id, existing.id, existing.id)
-      if (hasHistory) {
-        throw new Error('La portée ne peut plus être modifiée après un avancement, une facture ou un paiement.')
-      }
+      `).get(existing.id, existing.id, existing.id))
+      : false
+    if (existing && existing.scope !== input.scope && hasHistory) {
+      throw new Error('La portée ne peut plus être modifiée après un avancement, une facture ou un paiement.')
     }
     const uniqueTeeth = new Set(input.teeth.map((tooth) => tooth.toothCode))
     if (uniqueTeeth.size !== input.teeth.length) {
@@ -641,10 +686,13 @@ export class ClinicDatabase {
 
     const timestamp = nowIso()
     const doctorId = existing
-      ? actor.role === 'chief_doctor'
+      ? actor.role !== 'doctor'
         ? this.resolveDoctor(actor, input.doctorId || existing.doctor_id)
-        : existing.doctor_id
+        : actor.id
       : this.resolveDoctor(actor, input.doctorId)
+    if (existing && doctorId !== existing.doctor_id && hasHistory) {
+      throw new Error('Le docteur ne peut plus être modifié après un avancement, une facture ou un paiement.')
+    }
     const status = input.status || (existing ? undefined : 'planned')
 
     db.transaction(() => {
@@ -772,6 +820,18 @@ export class ClinicDatabase {
     if (['completed', 'cancelled'].includes(treatment.status)) {
       throw new Error('Ce traitement est clôturé. Modifiez son statut avant d’ajouter un avancement.')
     }
+    if (input.appointmentId) {
+      const appointment = db.prepare(`
+        SELECT patient_id, doctor_id FROM appointments WHERE id = ?
+      `).get(input.appointmentId) as Row | undefined
+      if (
+        !appointment
+        || appointment.patient_id !== treatment.patient_id
+        || appointment.doctor_id !== treatment.doctor_id
+      ) {
+        throw new Error('Le rendez-vous sélectionné ne correspond pas au patient et au docteur du traitement.')
+      }
+    }
 
     const progressId = randomUUID()
     const timestamp = nowIso()
@@ -798,7 +858,7 @@ export class ClinicDatabase {
         ) VALUES (?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, 'completed', ?, ?, ?, ?)
       `).run(
         progressId,
-        actor.id,
+        treatment.doctor_id,
         treatment.patient_id,
         input.appointmentId || null,
         input.progressDate,
@@ -958,6 +1018,7 @@ export class ClinicDatabase {
 
       this.audit(actor.id, 'treatment.progress', 'treatment', treatment.id, {
         progressId,
+        doctorId: treatment.doctor_id,
         statusAfter: effectiveStatus,
         teethCount: input.teeth.length,
         nextAppointmentId
@@ -1636,6 +1697,43 @@ export class ClinicDatabase {
     `).run(nowIso())
   }
 
+  private listPatientCareTeam(patientId: string, actor: SessionUser): PatientDetail['careTeam'] {
+    const doctorId = actor.role === 'doctor' ? actor.id : null
+    const rows = this.requireDb().prepare(`
+      SELECT
+        d.id,
+        d.display_name,
+        d.role,
+        COUNT(t.id) AS treatment_count,
+        SUM(CASE
+          WHEN t.status NOT IN ('completed', 'cancelled') THEN 1
+          ELSE 0
+        END) AS active_treatment_count,
+        MAX(COALESCE(
+          (SELECT MAX(v.visit_date) FROM visits v WHERE v.treatment_id = t.id),
+          t.started_at,
+          substr(t.created_at, 1, 10)
+        )) AS last_treatment_at
+      FROM treatments t
+      JOIN users d ON d.id = t.doctor_id
+      WHERE t.patient_id = ? AND (? IS NULL OR t.doctor_id = ?)
+      GROUP BY d.id, d.display_name, d.role
+      ORDER BY
+        active_treatment_count DESC,
+        treatment_count DESC,
+        last_treatment_at DESC,
+        d.display_name COLLATE NOCASE
+    `).all(patientId, doctorId, doctorId) as Row[]
+    return rows.map((row) => ({
+      id: row.id,
+      displayName: row.display_name,
+      role: row.role,
+      treatmentCount: Number(row.treatment_count),
+      activeTreatmentCount: Number(row.active_treatment_count),
+      lastTreatmentAt: row.last_treatment_at
+    }))
+  }
+
   private listAppointmentsForPatient(patientId: string, actor: SessionUser): Appointment[] {
     const doctorId = actor.role === 'doctor' ? actor.id : null
     const rows = this.requireDb().prepare(`
@@ -1719,17 +1817,15 @@ export class ClinicDatabase {
         id: tooth.id,
         toothCode: tooth.tooth_code,
         procedureId: tooth.procedure_id || null,
-        procedureName: actor.role === 'assistant' ? '' : tooth.procedure_name,
+        procedureName: tooth.procedure_name,
         plannedPriceMinor: Number(tooth.planned_price_minor),
         status: tooth.status,
-        notes: actor.role === 'assistant' ? '' : tooth.notes,
+        notes: tooth.notes,
         chargedMinor: Number(tooth.charged_minor),
         paidMinor: Number(tooth.paid_minor),
         balanceMinor: Math.max(0, Number(tooth.charged_minor) - Number(tooth.paid_minor))
       }))
-      const progressRows = actor.role === 'assistant'
-        ? []
-        : progressStatement.all(treatment.id) as Row[]
+      const progressRows = progressStatement.all(treatment.id) as Row[]
       const progress = progressRows.map((entry) => ({
         id: entry.id,
         appointmentId: entry.appointment_id || null,
@@ -1761,11 +1857,11 @@ export class ClinicDatabase {
         doctorId: treatment.doctor_id,
         doctorName: treatment.doctor_name,
         title: treatment.title,
-        diagnosis: actor.role === 'assistant' ? '' : treatment.diagnosis,
-        description: actor.role === 'assistant' ? '' : treatment.description,
+        diagnosis: treatment.diagnosis,
+        description: treatment.description,
         scope: treatment.scope,
         procedureId: treatment.procedure_id || null,
-        procedureName: actor.role === 'assistant' ? '' : treatment.procedure_name,
+        procedureName: treatment.procedure_name,
         plannedPriceMinor: Number(treatment.planned_price_minor || 0),
         status: treatment.status,
         startedAt: treatment.started_at,
@@ -1942,6 +2038,7 @@ export class ClinicDatabase {
     hasMedicalAlert: Boolean(row.allergies || row.chronic_conditions || row.medications),
     balanceMinor: Number(row.balance_minor || 0),
     nextAppointment: row.next_appointment || null,
+    lastDoctorName: row.last_doctor_name || null,
     archivedAt: row.archived_at || null
   })
 

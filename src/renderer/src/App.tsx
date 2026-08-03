@@ -20,6 +20,7 @@ export default function App() {
   const notify = useToast()
   const [boot, setBoot] = useState<BootstrapState | null>(null)
   const [page, setPage] = useState<PageId>('dashboard')
+  const [navigationRevision, setNavigationRevision] = useState(0)
   const [loading, setLoading] = useState(true)
 
   const bootstrap = useCallback(async () => {
@@ -76,19 +77,24 @@ export default function App() {
     await bootstrap()
   }
 
+  const navigate = (destination: PageId) => {
+    setPage(destination)
+    setNavigationRevision((current) => current + 1)
+  }
+
   const pageContent = {
-    dashboard: <DashboardPage onNavigate={setPage} />,
-    appointments: <AppointmentsPage user={boot.session} />,
-    patients: <PatientsPage user={boot.session} />,
-    archive: <ArchivePage />,
-    audit: <AuditPage />,
-    settings: <SettingsPage onClinicUpdated={refreshClinic} />
+    dashboard: <DashboardPage key={`dashboard-${navigationRevision}`} onNavigate={navigate} />,
+    appointments: <AppointmentsPage key={`appointments-${navigationRevision}`} user={boot.session} />,
+    patients: <PatientsPage key={`patients-${navigationRevision}`} user={boot.session} />,
+    archive: <ArchivePage key={`archive-${navigationRevision}`} />,
+    audit: <AuditPage key={`audit-${navigationRevision}`} />,
+    settings: <SettingsPage key={`settings-${navigationRevision}`} onClinicUpdated={refreshClinic} />
   }[page]
 
   return (
     <AppShell
       page={page}
-      onNavigate={setPage}
+      onNavigate={navigate}
       onLock={lock}
       user={boot.session}
       clinic={boot.clinic as ClinicSettings}

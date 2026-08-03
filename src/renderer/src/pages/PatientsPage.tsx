@@ -103,6 +103,7 @@ export function PatientsPage({ user }: { user: SessionUser }) {
             <span>Patient</span>
             <span>Contact</span>
             <span>Prochain rendez-vous</span>
+            <span>Dernier docteur</span>
             <span>Solde</span>
             <span />
           </div>
@@ -137,6 +138,7 @@ export function PatientsPage({ user }: { user: SessionUser }) {
                   ? <><strong>{formatDateTime(patient.nextAppointment)}</strong><small>Planifié</small></>
                   : <small>Aucun rendez-vous</small>}
               </span>
+              <span><strong>{patient.lastDoctorName || '—'}</strong></span>
               <span className={patient.balanceMinor > 0 ? 'amount amount--due' : 'amount'}>
                 {formatMoney(patient.balanceMinor)}
               </span>

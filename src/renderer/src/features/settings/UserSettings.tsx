@@ -85,7 +85,7 @@ export function UserSettings() {
         open={modalOpen}
         onClose={() => setModalOpen(false)}
         title="Nouveau compte"
-        description="L’assistant n’accède pas aux notes cliniques ni aux exports."
+        description="L’assistant peut gérer rendez-vous, traitements et paiements, sans accès aux antécédents médicaux ni aux exports."
         size="sm"
         footer={
           <>

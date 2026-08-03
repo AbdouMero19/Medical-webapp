@@ -35,6 +35,24 @@ try {
   await page.getByRole('button', { name: 'Créer le cabinet' }).click()
   await page.getByRole('heading', { name: /voici votre journée/i }).waitFor()
 
+  const staff = await page.evaluate(async () => {
+    const doctor = await window.clinic.createUser({
+      username: 'docteur-deux',
+      displayName: 'Dr. Samir Test',
+      password: '1234',
+      role: 'doctor'
+    })
+    if (!doctor.ok) throw new Error(doctor.error)
+    const assistant = await window.clinic.createUser({
+      username: 'assistante',
+      displayName: 'Assistante Test',
+      password: '1234',
+      role: 'assistant'
+    })
+    if (!assistant.ok) throw new Error(assistant.error)
+    return { doctorId: doctor.data.id, assistantId: assistant.data.id }
+  })
+
   const patientId = await page.evaluate(async () => {
     const patient = await window.clinic.createPatient({
       firstName: 'Nadia',
@@ -138,7 +156,7 @@ try {
     if (!payment.ok) throw new Error(payment.error)
   }, patientId)
 
-  const guestAppointment = await page.evaluate(async () => {
+  const guestAppointment = await page.evaluate(async (doctorId) => {
     const date = new Date()
     const localDate = [
       date.getFullYear(),
@@ -146,6 +164,7 @@ try {
       String(date.getDate()).padStart(2, '0')
     ].join('-')
     const saved = await window.clinic.saveAppointment({
+      doctorId,
       patientId: null,
       guestName: 'Samir Haddad',
       guestPhone: '0770 44 55 66',
@@ -155,6 +174,16 @@ try {
       notes: 'Patient sans dossier'
     })
     if (!saved.ok) throw new Error(saved.error)
+    const simultaneous = await window.clinic.saveAppointment({
+      patientId: null,
+      guestName: 'Rendez-vous simultané',
+      guestPhone: '',
+      startAt: `${localDate}T16:00`,
+      durationMinutes: 30,
+      reason: 'Créneau d’un autre docteur',
+      notes: ''
+    })
+    if (!simultaneous.ok) throw new Error(simultaneous.error)
     const appointments = await window.clinic.listAppointments({
       from: `${localDate}T00:00`,
       to: `${localDate}T23:59`
@@ -164,8 +193,11 @@ try {
     if (!guest || guest.patientId !== null || guest.patientName !== 'Samir Haddad') {
       throw new Error('The appointment without a patient record was not stored correctly.')
     }
+    if (!appointments.data.some((appointment) => appointment.id === simultaneous.data.id)) {
+      throw new Error('Different doctors could not share the same appointment time.')
+    }
     return guest
-  })
+  }, staff.doctorId)
 
   await page.evaluate(async ({ folder }) => {
     const configured = await window.clinic.configureBackup({
@@ -176,9 +208,18 @@ try {
   }, { folder: backupDir })
 
   await page.getByRole('button', { name: 'Rendez-vous', exact: true }).click()
+  await page.getByLabel('Filtrer le calendrier par docteur').selectOption(staff.doctorId)
   await page.getByRole('button', { name: 'Semaine' }).click()
   await page.getByText(guestAppointment.patientName).waitFor()
   await page.getByText('Sans dossier').waitFor()
+  await page.getByRole('button', { name: 'Nouveau rendez-vous' }).click()
+  const minuteOptions = await page.locator('.appointment-schedule-grid select').nth(1).locator('option').evaluateAll(
+    (options) => options.map((option) => option.value)
+  )
+  if (minuteOptions.join(',') !== '00,15,30,45') {
+    throw new Error(`Appointment time is not restricted to quarter hours: ${minuteOptions.join(',')}`)
+  }
+  await page.getByRole('button', { name: 'Annuler' }).click()
 
   await page.getByRole('button', { name: 'Journal d’activité' }).click()
   await page.getByText('Utilisateur', { exact: true }).waitFor()
@@ -186,8 +227,10 @@ try {
 
   await page.getByRole('button', { name: 'Patients' }).click()
   await page.getByText('Bensalem Nadia').waitFor()
+  await page.locator('.data-table--patients').getByText('Dr. Amel Benali').waitFor()
   await page.getByText('Bensalem Nadia').click()
   await page.getByText('Pénicilline').first().waitFor()
+  await page.locator('.care-team-card').getByText('Dr. Amel Benali').waitFor()
   await page.screenshot({ path: screenshotPath, fullPage: true })
 
   const dbHeader = fs.readFileSync(path.join(dataDir, 'dentia.sqlite')).subarray(0, 9).toString()
@@ -200,7 +243,23 @@ try {
 
   await app.close()
   page = await launch()
-  await page.getByLabel('Nom d’utilisateur').fill('docteur')
+  await page.getByLabel('Nom d’utilisateur').selectOption('assistante')
+  await page.getByLabel('Mot de passe').fill('1234')
+  await page.getByRole('button', { name: 'Ouvrir la session' }).click()
+  await page.getByRole('button', { name: 'Patients' }).click()
+  await page.getByText('Bensalem Nadia').click()
+  await page.getByRole('button', { name: /Traitements \(/ }).click()
+  await page.getByRole('button', { name: 'Nouveau traitement' }).click()
+  await page.getByLabel('Docteur responsable').selectOption(staff.doctorId)
+  await page.getByRole('button', { name: 'Annuler' }).click()
+  await page.getByRole('button', { name: 'Patients', exact: true }).click()
+  await page.getByRole('heading', { name: 'Patients', exact: true }).waitFor()
+  await page.getByRole('button', { name: 'Journal d’activité', exact: true }).click()
+  await page.getByRole('heading', { name: 'Journal d’activité', exact: true }).waitFor()
+
+  await app.close()
+  page = await launch()
+  await page.getByLabel('Nom d’utilisateur').selectOption('docteur')
   await page.getByLabel('Mot de passe').fill('1234')
   await page.getByRole('button', { name: 'Ouvrir la session' }).click()
   await page.getByRole('button', { name: 'Patients' }).click()
@@ -223,6 +282,13 @@ try {
       'appointment without a patient record',
       'weekly calendar view',
       'tooth-allocated cash payment ledger',
+      'assistant treatment entry with doctor assignment',
+      'doctor-specific calendar filter',
+      'different-doctor appointment overlap',
+      'quarter-hour appointment input',
+      'patient treating-doctor summary',
+      'sidebar same-page reset',
+      'assistant activity-journal access',
       'verified encrypted backup',
       'restart and login',
       'labeled audit trail with actor names'

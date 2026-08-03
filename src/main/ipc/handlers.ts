@@ -13,6 +13,10 @@ import { BackupService } from '../services/backup'
 
 const text = z.string().trim()
 const requiredText = text.min(1)
+const appointmentDateTime = requiredText.refine(
+  (value) => /T(?:[01]\d|2[0-3]):(?:00|15|30|45)(?::00)?$/.test(value),
+  'Choisissez une heure par tranche de 15 minutes.'
+)
 const password = z.string().min(4, 'Le mot de passe doit contenir au moins 4 caractères.')
 const roleSchema = z.enum(['doctor', 'assistant'])
 const statusSchema = z.enum([
@@ -57,7 +61,7 @@ const appointmentSchema = z.object({
   patientId: z.string().uuid().nullable().optional(),
   guestName: z.string().default(''),
   guestPhone: z.string().default(''),
-  startAt: requiredText,
+  startAt: appointmentDateTime,
   durationMinutes: z.number().int().min(10).max(480),
   reason: requiredText,
   notes: z.string().default('')
@@ -121,7 +125,7 @@ const treatmentProgressSchema = z.object({
     statusAfter: treatmentToothStatusSchema
   })),
   nextAppointment: z.object({
-    startAt: requiredText,
+    startAt: appointmentDateTime,
     durationMinutes: z.number().int().min(10).max(480),
     reason: requiredText,
     notes: z.string().default('')
@@ -192,6 +196,13 @@ export function registerIpcHandlers(context: HandlerContext): void {
     const session = requireUser()
     if (session.role !== 'chief_doctor') {
       throw new Error('Action réservée au chef docteur.')
+    }
+    return session
+  }
+  const requireAuditViewer = (): SessionUser => {
+    const session = requireUser()
+    if (!['chief_doctor', 'assistant'].includes(session.role)) {
+      throw new Error('Action réservée au chef docteur et aux assistants.')
     }
     return session
   }
@@ -294,8 +305,12 @@ export function registerIpcHandlers(context: HandlerContext): void {
 
   register('appointments:list', (raw: unknown) => {
     const session = requireUser()
-    const input = z.object({ from: requiredText, to: requiredText }).parse(raw)
-    return database.listAppointments(input.from, input.to, session)
+    const input = z.object({
+      from: requiredText,
+      to: requiredText,
+      doctorId: z.string().uuid().nullable().optional()
+    }).parse(raw)
+    return database.listAppointments(input.from, input.to, session, input.doctorId)
   })
 
   register('appointments:save', (raw: unknown) => {
@@ -322,14 +337,14 @@ export function registerIpcHandlers(context: HandlerContext): void {
   })
 
   register('treatments:save', (raw: unknown) => {
-    const session = requireClinicalUser()
+    const session = requireUser()
     const id = database.saveTreatment(treatmentSchema.parse(raw), session)
     changed()
     return { id }
   })
 
   register('treatments:add-progress', (raw: unknown) => {
-    const session = requireClinicalUser()
+    const session = requireUser()
     const id = database.addTreatmentProgress(treatmentProgressSchema.parse(raw), session)
     changed()
     return { id }
@@ -460,7 +475,7 @@ export function registerIpcHandlers(context: HandlerContext): void {
   })
 
   register('audit:list', (raw: unknown) => {
-    requireChiefDoctor()
+    requireAuditViewer()
     const input = z.object({
       query: z.string().optional(),
       limit: z.number().int().optional()

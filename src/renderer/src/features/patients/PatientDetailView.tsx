@@ -129,7 +129,7 @@ export function PatientDetailView({
   )
   const tabItems: Array<[DetailTab, string]> = [
     ['overview', 'Aperçu'],
-    ...(isDoctorRole(role) ? [['treatments', `Traitements (${patient.treatments.length})`] as [DetailTab, string]] : []),
+    ['treatments', `Traitements (${patient.treatments.length})`],
     ['payments', 'Paiements'],
     ['appointments', 'Rendez-vous']
   ]
@@ -160,14 +160,12 @@ export function PatientDetailView({
           <Button icon={<WalletCards size={16} />} onClick={() => setPaymentOpen(true)}>
             Encaisser
           </Button>
-          {isDoctorRole(role) && (
-            <Button
-              icon={<Plus size={16} />}
-              onClick={() => setTab('treatments')}
-            >
-              Traitements
-            </Button>
-          )}
+          <Button
+            icon={<Plus size={16} />}
+            onClick={() => setTab('treatments')}
+          >
+            Traitements
+          </Button>
         </div>
       </header>
 
@@ -273,6 +271,36 @@ export function PatientDetailView({
               </strong>
               <span>{patient.nextAppointment ? 'Rendez-vous à venir' : 'Aucun rendez-vous futur'}</span>
             </article>
+            <article className="care-team-card">
+              <header>
+                <span><UserRound size={16} /></span>
+                <div>
+                  <h3>Docteurs du patient</h3>
+                  <p>Suivi habituel et traitements enregistrés</p>
+                </div>
+              </header>
+              {patient.careTeam.length ? (
+                <div className="care-team-list">
+                  {patient.careTeam.map((doctor) => (
+                    <div key={doctor.id}>
+                      <span className="care-team-avatar">
+                        {doctor.displayName.split(' ').filter(Boolean).map((part) => part[0]).slice(0, 2).join('')}
+                      </span>
+                      <div>
+                        <strong>{doctor.displayName}</strong>
+                        <small>
+                          {doctor.treatmentCount} traitement(s)
+                          {doctor.activeTreatmentCount > 0 ? ` · ${doctor.activeTreatmentCount} en cours` : ''}
+                        </small>
+                        <small>Dernier suivi {formatDate(doctor.lastTreatmentAt)}</small>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="care-team-empty">Aucun docteur associé à un traitement.</p>
+              )}
+            </article>
             {role === 'chief_doctor' && (
               <button className="archive-action" onClick={archive}>
                 <Trash2 size={16} />
@@ -283,7 +311,7 @@ export function PatientDetailView({
         </section>
       )}
 
-      {tab === 'treatments' && isDoctorRole(role) && (
+      {tab === 'treatments' && (
         <TreatmentPanel patient={patient} user={user} onReload={load} />
       )}
 

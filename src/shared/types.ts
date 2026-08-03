@@ -53,6 +53,7 @@ export interface PatientSummary {
   hasMedicalAlert: boolean
   balanceMinor: number
   nextAppointment: string | null
+  lastDoctorName: string | null
   archivedAt: string | null
 }
 
@@ -149,10 +150,20 @@ export interface PatientDetail extends PatientSummary {
   chronicConditions: string
   medications: string
   medicalNotes: string
+  careTeam: PatientCareDoctor[]
   appointments: Appointment[]
   treatments: Treatment[]
   payments: Payment[]
   charges: Charge[]
+}
+
+export interface PatientCareDoctor {
+  id: string
+  displayName: string
+  role: 'chief_doctor' | 'doctor'
+  treatmentCount: number
+  activeTreatmentCount: number
+  lastTreatmentAt: string
 }
 
 export interface TreatmentTooth {
@@ -397,7 +408,11 @@ export interface ClinicApi {
   createPatient: (input: PatientInput) => Promise<ApiResult<{ id: string }>>
   updatePatient: (input: PatientInput & { id: string }) => Promise<ApiResult>
   archivePatient: (input: { id: string; reason: string; restore?: boolean }) => Promise<ApiResult>
-  listAppointments: (input: { from: string; to: string }) => Promise<ApiResult<Appointment[]>>
+  listAppointments: (input: {
+    from: string
+    to: string
+    doctorId?: string | null
+  }) => Promise<ApiResult<Appointment[]>>
   saveAppointment: (input: AppointmentInput) => Promise<ApiResult<{ id: string }>>
   setAppointmentStatus: (input: {
     id: string

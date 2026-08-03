@@ -48,7 +48,7 @@ export function PaymentForm({
         ? user.id
         : user.role === 'chief_doctor'
           ? user.id
-          : result.data[0]?.id || '')
+          : '')
     })
   }, [open, user])
 

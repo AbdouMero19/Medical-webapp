@@ -3,13 +3,15 @@ import {
   CalendarDays,
   ChevronLeft,
   ChevronRight,
-  Plus
+  Plus,
+  Stethoscope
 } from 'lucide-react'
 import { addDays, format, parseISO, startOfWeek } from 'date-fns'
 import { fr } from 'date-fns/locale'
 import type {
   Appointment,
   AppointmentStatus,
+  PublicUser,
   SessionUser
 } from '../../../shared/types'
 import { AppointmentCard } from '../features/appointments/AppointmentCard'
@@ -17,6 +19,7 @@ import { AppointmentForm } from '../features/appointments/AppointmentForm'
 import { WeekCalendar } from '../features/appointments/WeekCalendar'
 import { Button } from '../components/ui/Button'
 import { EmptyState } from '../components/ui/EmptyState'
+import { Select } from '../components/ui/FormField'
 import { useToast } from '../components/ui/Toast'
 import { errorMessage, unwrap } from '../lib/api'
 import {
@@ -34,6 +37,17 @@ export function AppointmentsPage({ user }: { user: SessionUser }) {
   const [formOpen, setFormOpen] = useState(false)
   const [editing, setEditing] = useState<Appointment | null>(null)
   const [loading, setLoading] = useState(true)
+  const [doctors, setDoctors] = useState<PublicUser[]>([])
+  const [selectedDoctorId, setSelectedDoctorId] = useState(
+    user.role === 'doctor' ? user.id : ''
+  )
+
+  useEffect(() => {
+    if (user.role === 'doctor') return
+    void window.clinic.listDoctors().then((result) => {
+      if (result.ok) setDoctors(result.data)
+    })
+  }, [user.role])
 
   const periodStart = useMemo(
     () => calendarView === 'week'
@@ -55,14 +69,15 @@ export function AppointmentsPage({ user }: { user: SessionUser }) {
       setLoading(true)
       setAppointments(unwrap(await window.clinic.listAppointments({
         from: `${dateInputValue(periodStart)}T00:00`,
-        to: `${dateInputValue(periodEnd)}T00:00`
+        to: `${dateInputValue(periodEnd)}T00:00`,
+        doctorId: selectedDoctorId || null
       })))
     } catch (error) {
       notify(errorMessage(error), 'error')
     } finally {
       setLoading(false)
     }
-  }, [periodStart, periodEnd, notify])
+  }, [periodStart, periodEnd, selectedDoctorId, notify])
 
   useEffect(() => {
     void load()
@@ -126,6 +141,23 @@ export function AppointmentsPage({ user }: { user: SessionUser }) {
           </label>
           <button className="icon-button" onClick={() => movePeriod(1)}><ChevronRight /></button>
         </div>
+        {user.role !== 'doctor' && (
+          <label className="calendar-doctor-filter">
+            <Stethoscope size={16} />
+            <Select
+              value={selectedDoctorId}
+              onChange={(event) => setSelectedDoctorId(event.target.value)}
+              aria-label="Filtrer le calendrier par docteur"
+            >
+              <option value="">Tous les docteurs</option>
+              {doctors.map((doctor) => (
+                <option key={doctor.id} value={doctor.id}>
+                  {doctor.displayName}{doctor.role === 'chief_doctor' ? ' · Chef docteur' : ''}
+                </option>
+              ))}
+            </Select>
+          </label>
+        )}
         <div className="calendar-toolbar__title">
           <strong>
             {calendarView === 'day'
@@ -227,6 +259,7 @@ export function AppointmentsPage({ user }: { user: SessionUser }) {
         onSaved={load}
         appointment={editing}
         initialDate={selectedDate}
+        initialDoctorId={selectedDoctorId || undefined}
         user={user}
       />
     </div>

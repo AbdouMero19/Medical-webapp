@@ -49,7 +49,7 @@ export function dateInputValue(date = new Date()): string {
 
 export function dateTimeInputValue(date = new Date()): string {
   return `${dateInputValue(date)}T${String(date.getHours()).padStart(2, '0')}:${String(
-    Math.floor(date.getMinutes() / 5) * 5
+    Math.floor(date.getMinutes() / 15) * 15
   ).padStart(2, '0')}`
 }
 

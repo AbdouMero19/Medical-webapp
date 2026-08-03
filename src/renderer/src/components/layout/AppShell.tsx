@@ -30,12 +30,13 @@ const primaryNavigation: Array<{
   label: string
   icon: typeof LayoutDashboard
   chiefOnly?: boolean
+  auditViewerOnly?: boolean
 }> = [
   { id: 'dashboard', label: 'Vue d’ensemble', icon: LayoutDashboard },
   { id: 'appointments', label: 'Rendez-vous', icon: CalendarDays },
   { id: 'patients', label: 'Patients', icon: UsersRound },
   { id: 'archive', label: 'Archives', icon: Archive, chiefOnly: true },
-  { id: 'audit', label: 'Journal d’activité', icon: ShieldCheck, chiefOnly: true }
+  { id: 'audit', label: 'Journal d’activité', icon: ShieldCheck, auditViewerOnly: true }
 ]
 
 export function AppShell({
@@ -60,7 +61,11 @@ export function AppShell({
         <nav className="sidebar__nav">
           <span className="sidebar__label">Espace de travail</span>
           {primaryNavigation
-            .filter((item) => !item.chiefOnly || user.role === 'chief_doctor')
+            .filter((item) => {
+              if (item.chiefOnly) return user.role === 'chief_doctor'
+              if (item.auditViewerOnly) return ['chief_doctor', 'assistant'].includes(user.role)
+              return true
+            })
             .map((item) => (
               <button
                 key={item.id}

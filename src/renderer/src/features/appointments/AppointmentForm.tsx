@@ -14,6 +14,17 @@ import { errorMessage, unwrap } from '../../lib/api'
 import { dateTimeInputValue } from '../../lib/format'
 
 type PatientMode = 'registered' | 'without_record'
+type StartPart = 'date' | 'hour' | 'minute'
+
+const APPOINTMENT_HOURS = Array.from({ length: 24 }, (_, hour) => String(hour).padStart(2, '0'))
+const APPOINTMENT_MINUTES = ['00', '15', '30', '45']
+
+function quarterHourDateTime(value: string): string {
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return value.slice(0, 16)
+  date.setMinutes(Math.round(date.getMinutes() / 15) * 15, 0, 0)
+  return dateTimeInputValue(date)
+}
 
 export function AppointmentForm({
   open,
@@ -21,6 +32,7 @@ export function AppointmentForm({
   onSaved,
   appointment,
   initialDate,
+  initialDoctorId,
   user
 }: {
   open: boolean
@@ -28,6 +40,7 @@ export function AppointmentForm({
   onSaved: () => void
   appointment?: Appointment | null
   initialDate?: string
+  initialDoctorId?: string
   user: SessionUser
 }) {
   const notify = useToast()
@@ -35,9 +48,12 @@ export function AppointmentForm({
   const [doctors, setDoctors] = useState<PublicUser[]>([])
   const [saving, setSaving] = useState(false)
   const [patientMode, setPatientMode] = useState<PatientMode>('registered')
+  const defaultDoctorId = user.role === 'doctor'
+    ? user.id
+    : initialDoctorId || (user.role === 'chief_doctor' ? user.id : '')
   const [form, setForm] = useState<AppointmentInput>({
     patientId: null,
-    doctorId: user.role === 'assistant' ? '' : user.id,
+    doctorId: defaultDoctorId,
     guestName: '',
     guestPhone: '',
     startAt: dateTimeInputValue(),
@@ -63,7 +79,7 @@ export function AppointmentForm({
         patientId: appointment.patientId,
         guestName: mode === 'without_record' ? appointment.patientName : '',
         guestPhone: mode === 'without_record' ? appointment.phone : '',
-        startAt: appointment.startAt.slice(0, 16),
+        startAt: quarterHourDateTime(appointment.startAt),
         durationMinutes: appointment.durationMinutes,
         reason: appointment.reason,
         notes: appointment.notes
@@ -74,7 +90,7 @@ export function AppointmentForm({
       setPatientMode('registered')
       setForm({
         patientId: null,
-        doctorId: user.role === 'assistant' ? '' : user.id,
+        doctorId: defaultDoctorId,
         guestName: '',
         guestPhone: '',
         startAt: `${initialDate || dateTimeInputValue().slice(0, 10)}T${time}`,
@@ -83,10 +99,21 @@ export function AppointmentForm({
         notes: ''
       })
     }
-  }, [open, appointment, initialDate, user])
+  }, [open, appointment, defaultDoctorId, initialDate, user])
 
   const update = <K extends keyof AppointmentInput>(key: K, value: AppointmentInput[K]) => {
     setForm((current) => ({ ...current, [key]: value }))
+  }
+
+  const updateStartPart = (part: StartPart, value: string) => {
+    setForm((current) => {
+      const [date = dateTimeInputValue().slice(0, 10), time = '09:00'] = current.startAt.split('T')
+      const [hour = '09', minute = '00'] = time.split(':')
+      const nextDate = part === 'date' ? value : date
+      const nextHour = part === 'hour' ? value : hour
+      const nextMinute = part === 'minute' ? value : minute
+      return { ...current, startAt: `${nextDate}T${nextHour}:${nextMinute}` }
+    })
   }
 
   const changePatientMode = (mode: PatientMode) => {
@@ -203,14 +230,19 @@ export function AppointmentForm({
             </Field>
           </div>
         )}
-        <div className="form-grid form-grid--2">
-          <Field label="Date et heure" required>
-            <Input
-              type="datetime-local"
-              value={form.startAt}
-              onChange={(event) => update('startAt', event.target.value)}
-              required
-            />
+        <div className="appointment-schedule-grid">
+          <Field label="Date" required>
+            <Input type="date" value={form.startAt.slice(0, 10)} onChange={(event) => updateStartPart('date', event.target.value)} required />
+          </Field>
+          <Field label="Heure" required>
+            <Select value={form.startAt.slice(11, 13)} onChange={(event) => updateStartPart('hour', event.target.value)} required>
+              {APPOINTMENT_HOURS.map((hour) => <option key={hour} value={hour}>{hour} h</option>)}
+            </Select>
+          </Field>
+          <Field label="Minutes" required>
+            <Select value={form.startAt.slice(14, 16)} onChange={(event) => updateStartPart('minute', event.target.value)} required>
+              {APPOINTMENT_MINUTES.map((minute) => <option key={minute} value={minute}>{minute}</option>)}
+            </Select>
           </Field>
           <Field label="Durée" required>
             <Select
