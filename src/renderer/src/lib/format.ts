@@ -54,10 +54,7 @@ export function dateTimeInputValue(date = new Date()): string {
 }
 
 export const statusLabels: Record<AppointmentStatus, string> = {
-  scheduled: 'Planifié',
-  confirmed: 'Confirmé',
-  arrived: 'Arrivé',
-  in_progress: 'En consultation',
+  scheduled: 'En attente',
   completed: 'Terminé',
   cancelled: 'Annulé',
   missed: 'Absent'
@@ -85,6 +82,7 @@ export const auditLabels: Record<string, string> = {
   'auth.login_failed': 'Échec de connexion',
   'appointment.create': 'Rendez-vous créé',
   'appointment.update': 'Rendez-vous modifié',
+  'appointment.reorder': 'Ordre des rendez-vous modifié',
   'appointment.status': 'Statut du rendez-vous',
   'treatment.create': 'Traitement créé',
   'treatment.update': 'Traitement modifié',

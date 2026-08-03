@@ -20,11 +20,17 @@ import { formatDate, formatDateTime, formatMoney } from '../lib/format'
 
 const PAGE_SIZE = 12
 
-export function PatientsPage({ user }: { user: SessionUser }) {
+export function PatientsPage({
+  user,
+  initialPatientId = null
+}: {
+  user: SessionUser
+  initialPatientId?: string | null
+}) {
   const notify = useToast()
   const [patients, setPatients] = useState<PatientSummary[]>([])
   const [query, setQuery] = useState('')
-  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [selectedId, setSelectedId] = useState<string | null>(initialPatientId)
   const [formOpen, setFormOpen] = useState(false)
   const [loading, setLoading] = useState(true)
   const [page, setPage] = useState(1)

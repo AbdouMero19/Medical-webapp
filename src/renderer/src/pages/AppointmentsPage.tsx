@@ -6,7 +6,14 @@ import {
   Plus,
   Stethoscope
 } from 'lucide-react'
-import { addDays, format, parseISO, startOfWeek } from 'date-fns'
+import {
+  addDays,
+  addMonths,
+  format,
+  parseISO,
+  startOfMonth,
+  startOfWeek
+} from 'date-fns'
 import { fr } from 'date-fns/locale'
 import type {
   Appointment,
@@ -14,28 +21,33 @@ import type {
   PublicUser,
   SessionUser
 } from '../../../shared/types'
-import { AppointmentCard } from '../features/appointments/AppointmentCard'
 import { AppointmentForm } from '../features/appointments/AppointmentForm'
+import { DayCalendar } from '../features/appointments/DayCalendar'
+import { MonthCalendar } from '../features/appointments/MonthCalendar'
 import { WeekCalendar } from '../features/appointments/WeekCalendar'
 import { Button } from '../components/ui/Button'
-import { EmptyState } from '../components/ui/EmptyState'
 import { Select } from '../components/ui/FormField'
 import { useToast } from '../components/ui/Toast'
 import { errorMessage, unwrap } from '../lib/api'
-import {
-  dateInputValue,
-  statusLabels
-} from '../lib/format'
+import { dateInputValue, statusLabels } from '../lib/format'
 
-type CalendarView = 'day' | 'week'
+type CalendarView = 'day' | 'week' | 'month'
 
-export function AppointmentsPage({ user }: { user: SessionUser }) {
+export function AppointmentsPage({
+  user,
+  onOpenPatient
+}: {
+  user: SessionUser
+  onOpenPatient: (patientId: string) => void
+}) {
   const notify = useToast()
   const [selectedDate, setSelectedDate] = useState(dateInputValue())
-  const [calendarView, setCalendarView] = useState<CalendarView>('day')
+  const [calendarView, setCalendarView] = useState<CalendarView>('week')
   const [appointments, setAppointments] = useState<Appointment[]>([])
   const [formOpen, setFormOpen] = useState(false)
   const [editing, setEditing] = useState<Appointment | null>(null)
+  const [initialStartAt, setInitialStartAt] = useState<string | undefined>()
+  const [scrollToNowSignal, setScrollToNowSignal] = useState(0)
   const [loading, setLoading] = useState(true)
   const [doctors, setDoctors] = useState<PublicUser[]>([])
   const [selectedDoctorId, setSelectedDoctorId] = useState(
@@ -49,20 +61,24 @@ export function AppointmentsPage({ user }: { user: SessionUser }) {
     })
   }, [user.role])
 
-  const periodStart = useMemo(
-    () => calendarView === 'week'
-      ? startOfWeek(parseISO(selectedDate), { weekStartsOn: 1 })
-      : parseISO(selectedDate),
-    [calendarView, selectedDate]
-  )
-  const periodEnd = useMemo(
-    () => addDays(periodStart, calendarView === 'week' ? 7 : 1),
-    [calendarView, periodStart]
-  )
-  const weekDays = useMemo(
-    () => Array.from({ length: 7 }, (_, index) => addDays(periodStart, index)),
-    [periodStart]
-  )
+  const periodStart = useMemo(() => {
+    const selected = parseISO(selectedDate)
+    if (calendarView === 'month') {
+      return startOfWeek(startOfMonth(selected), { weekStartsOn: 1 })
+    }
+    if (calendarView === 'week') return startOfWeek(selected, { weekStartsOn: 1 })
+    return selected
+  }, [calendarView, selectedDate])
+
+  const periodEnd = useMemo(() => addDays(
+    periodStart,
+    calendarView === 'month' ? 42 : calendarView === 'week' ? 7 : 1
+  ), [calendarView, periodStart])
+
+  const visibleDays = useMemo(() => Array.from(
+    { length: calendarView === 'month' ? 42 : calendarView === 'week' ? 7 : 1 },
+    (_, index) => addDays(periodStart, index)
+  ), [calendarView, periodStart])
 
   const load = useCallback(async () => {
     try {
@@ -84,29 +100,98 @@ export function AppointmentsPage({ user }: { user: SessionUser }) {
   }, [load])
 
   const movePeriod = (direction: -1 | 1) => {
-    const days = calendarView === 'week' ? 7 : 1
-    setSelectedDate(dateInputValue(addDays(parseISO(selectedDate), direction * days)))
+    const selected = parseISO(selectedDate)
+    if (calendarView === 'month') {
+      setSelectedDate(dateInputValue(addMonths(selected, direction)))
+      return
+    }
+    setSelectedDate(dateInputValue(addDays(selected, direction * (calendarView === 'week' ? 7 : 1))))
+  }
+
+  const addAppointment = (date = selectedDate, startAt?: string) => {
+    const nextHour = Math.min(23, Math.max(8, new Date().getHours() + 1))
+    setSelectedDate(date)
+    setEditing(null)
+    setInitialStartAt(startAt || `${date}T${String(nextHour).padStart(2, '0')}:00`)
+    setFormOpen(true)
+  }
+
+  const editAppointment = (appointment: Appointment) => {
+    setInitialStartAt(undefined)
+    setEditing(appointment)
+    setFormOpen(true)
+  }
+
+  const goToToday = () => {
+    setSelectedDate(dateInputValue())
+    if (calendarView === 'day') setScrollToNowSignal((current) => current + 1)
+  }
+
+  const openAppointmentPatient = (appointment: Appointment) => {
+    if (appointment.patientId) {
+      onOpenPatient(appointment.patientId)
+      return
+    }
+    notify('Ce rendez-vous n’est pas lié à un dossier patient.')
+  }
+
+  const rescheduleAppointment = async (
+    appointment: Appointment,
+    startAt: string,
+    durationMinutes = appointment.durationMinutes
+  ) => {
+    if (
+      appointment.startAt.slice(0, 16) === startAt
+      && appointment.durationMinutes === durationMinutes
+    ) return
+    try {
+      unwrap(await window.clinic.saveAppointment({
+        id: appointment.id,
+        doctorId: appointment.doctorId,
+        patientId: appointment.patientId,
+        guestName: appointment.patientId ? '' : appointment.patientName,
+        guestPhone: appointment.patientId ? '' : appointment.phone,
+        startAt,
+        durationMinutes,
+        reason: appointment.reason,
+        notes: appointment.notes
+      }))
+      notify(`Rendez-vous déplacé au ${format(parseISO(startAt), 'd MMMM à HH:mm', { locale: fr })}.`)
+      setSelectedDate(startAt.slice(0, 10))
+      await load()
+    } catch (error) {
+      notify(errorMessage(error), 'error')
+      await load()
+    }
   }
 
   const changeStatus = async (appointment: Appointment, status: AppointmentStatus) => {
-    let reason = ''
-    if (status === 'cancelled' || status === 'missed') {
-      reason = window.prompt(
-        status === 'cancelled' ? 'Motif de l’annulation :' : 'Note concernant l’absence :'
-      ) || ''
-      if (status === 'cancelled' && !reason) return
-    }
     try {
-      unwrap(await window.clinic.setAppointmentStatus({
-        id: appointment.id,
-        status,
-        reason
-      }))
+      unwrap(await window.clinic.setAppointmentStatus({ id: appointment.id, status, reason: '' }))
       notify(`Statut mis à jour : ${statusLabels[status]}.`)
       await load()
     } catch (error) {
       notify(errorMessage(error), 'error')
     }
+  }
+
+  const periodTitle = calendarView === 'day'
+    ? format(parseISO(selectedDate), 'EEEE d MMMM', { locale: fr })
+    : calendarView === 'week'
+      ? `Semaine du ${format(periodStart, 'd MMM', { locale: fr })} au ${format(addDays(periodStart, 6), 'd MMM yyyy', { locale: fr })}`
+      : format(parseISO(selectedDate), 'MMMM yyyy', { locale: fr })
+
+  const calendarProps = {
+    days: visibleDays,
+    selectedDate,
+    appointments,
+    loading,
+    onSelectDate: setSelectedDate,
+    onAdd: addAppointment,
+    onOpenPatient: openAppointmentPatient,
+    onEdit: editAppointment,
+    onStatusChange: (appointment: Appointment, status: AppointmentStatus) => void changeStatus(appointment, status),
+    onReschedule: (appointment: Appointment, startAt: string, durationMinutes?: number) => void rescheduleAppointment(appointment, startAt, durationMinutes)
   }
 
   return (
@@ -117,13 +202,7 @@ export function AppointmentsPage({ user }: { user: SessionUser }) {
           <h1>Rendez-vous</h1>
           <p>Planifiez et suivez chaque passage au cabinet.</p>
         </div>
-        <Button
-          icon={<Plus size={17} />}
-          onClick={() => {
-            setEditing(null)
-            setFormOpen(true)
-          }}
-        >
+        <Button icon={<Plus size={17} />} onClick={() => addAppointment()}>
           Nouveau rendez-vous
         </Button>
       </header>
@@ -133,11 +212,7 @@ export function AppointmentsPage({ user }: { user: SessionUser }) {
           <button className="icon-button" onClick={() => movePeriod(-1)}><ChevronLeft /></button>
           <label>
             <CalendarDays size={18} />
-            <input
-              type="date"
-              value={selectedDate}
-              onChange={(event) => setSelectedDate(event.target.value)}
-            />
+            <input type="date" value={selectedDate} onChange={(event) => setSelectedDate(event.target.value)} />
           </label>
           <button className="icon-button" onClick={() => movePeriod(1)}><ChevronRight /></button>
         </div>
@@ -159,98 +234,39 @@ export function AppointmentsPage({ user }: { user: SessionUser }) {
           </label>
         )}
         <div className="calendar-toolbar__title">
-          <strong>
-            {calendarView === 'day'
-              ? format(parseISO(selectedDate), 'EEEE d MMMM', { locale: fr })
-              : `Semaine du ${format(periodStart, 'd MMM', { locale: fr })} au ${format(
-                addDays(periodStart, 6),
-                'd MMM yyyy',
-                { locale: fr }
-              )}`}
-          </strong>
+          <strong>{periodTitle}</strong>
           <span>{appointments.length} rendez-vous</span>
         </div>
         <div className="calendar-toolbar__actions">
           <div className="calendar-view-toggle" aria-label="Vue du calendrier">
-            <button
-              className={calendarView === 'day' ? 'is-active' : ''}
-              onClick={() => setCalendarView('day')}
-            >
-              Jour
-            </button>
-            <button
-              className={calendarView === 'week' ? 'is-active' : ''}
-              onClick={() => setCalendarView('week')}
-            >
-              Semaine
-            </button>
+            {([['day', 'Jour'], ['week', 'Semaine'], ['month', 'Mois']] as const).map(([view, label]) => (
+              <button key={view} className={calendarView === view ? 'is-active' : ''} onClick={() => setCalendarView(view)}>
+                {label}
+              </button>
+            ))}
           </div>
-          <Button variant="ghost" size="sm" onClick={() => setSelectedDate(dateInputValue())}>
+          <Button variant="ghost" size="sm" onClick={goToToday}>
             Aujourd’hui
           </Button>
         </div>
       </section>
 
-      {calendarView === 'day' ? (
-        <section className="panel appointment-board">
-          <div className="appointment-board__hours" aria-hidden="true">
-            {Array.from({ length: 11 }, (_, index) => (
-              <span key={index}>{String(index + 8).padStart(2, '0')}:00</span>
-            ))}
-          </div>
-          <div className="appointment-board__content">
-            {loading ? (
-              <div className="loading-list">{[1, 2, 3, 4].map((i) => <i key={i} />)}</div>
-            ) : appointments.length ? (
-              appointments.map((appointment) => (
-                <AppointmentCard
-                  key={appointment.id}
-                  appointment={appointment}
-                  onEdit={(selected) => {
-                    setEditing(selected)
-                    setFormOpen(true)
-                  }}
-                  onStatusChange={(selected, status) => void changeStatus(selected, status)}
-                />
-              ))
-            ) : (
-              <EmptyState
-                icon={<CalendarDays size={25} />}
-                title="Aucun rendez-vous ce jour"
-                description="Cette journée est encore libre."
-                action={
-                  <Button
-                    size="sm"
-                    onClick={() => {
-                      setEditing(null)
-                      setFormOpen(true)
-                    }}
-                  >
-                    Ajouter un rendez-vous
-                  </Button>
-                }
-              />
-            )}
-          </div>
-        </section>
-      ) : (
-        <WeekCalendar
-          days={weekDays}
-          selectedDate={selectedDate}
+      {calendarView === 'month' ? (
+        <MonthCalendar {...calendarProps} onAdd={(date) => addAppointment(date)} />
+      ) : calendarView === 'day' ? (
+        <DayCalendar
+          day={visibleDays[0]}
           appointments={appointments}
           loading={loading}
-          onSelectDate={setSelectedDate}
-          onAdd={(date) => {
-            setSelectedDate(date)
-            setEditing(null)
-            setFormOpen(true)
-          }}
-          onEdit={(selected) => {
-            setEditing(selected)
-            setFormOpen(true)
-          }}
-          onStatusChange={(selected, status) => void changeStatus(selected, status)}
+          scrollToNowSignal={scrollToNowSignal}
+          onAdd={addAppointment}
+          onOpenPatient={openAppointmentPatient}
+          onEdit={editAppointment}
+          onStatusChange={(appointment, status) => void changeStatus(appointment, status)}
+          onReschedule={(appointment, startAt) => void rescheduleAppointment(appointment, startAt)}
         />
+      ) : (
+        <WeekCalendar {...calendarProps} />
       )}
 
       <AppointmentForm
@@ -259,6 +275,7 @@ export function AppointmentsPage({ user }: { user: SessionUser }) {
         onSaved={load}
         appointment={editing}
         initialDate={selectedDate}
+        initialStartAt={initialStartAt}
         initialDoctorId={selectedDoctorId || undefined}
         user={user}
       />

@@ -1,6 +1,7 @@
 import {
   Archive,
   CalendarDays,
+  Clock3,
   ChevronDown,
   ClipboardList,
   LayoutDashboard,
@@ -10,7 +11,7 @@ import {
   Stethoscope,
   UsersRound
 } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import type { ClinicSettings, SessionUser } from '../../../../shared/types'
 import { roleLabel } from '../../lib/roles'
 
@@ -30,13 +31,12 @@ const primaryNavigation: Array<{
   label: string
   icon: typeof LayoutDashboard
   chiefOnly?: boolean
-  auditViewerOnly?: boolean
 }> = [
   { id: 'dashboard', label: 'Vue d’ensemble', icon: LayoutDashboard },
-  { id: 'appointments', label: 'Rendez-vous', icon: CalendarDays },
+  { id: 'appointments', label: 'Calendrier', icon: CalendarDays },
   { id: 'patients', label: 'Patients', icon: UsersRound },
   { id: 'archive', label: 'Archives', icon: Archive, chiefOnly: true },
-  { id: 'audit', label: 'Journal d’activité', icon: ShieldCheck, auditViewerOnly: true }
+  { id: 'audit', label: 'Journal d’activité', icon: ShieldCheck }
 ]
 
 export function AppShell({
@@ -47,6 +47,25 @@ export function AppShell({
   clinic,
   children
 }: AppShellProps) {
+  const [now, setNow] = useState(() => new Date())
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(new Date()), 30_000)
+    return () => window.clearInterval(timer)
+  }, [])
+
+  const dateLabel = new Intl.DateTimeFormat('fr-DZ', {
+    weekday: 'long',
+    day: '2-digit',
+    month: 'long',
+    year: 'numeric'
+  }).format(now)
+  const timeLabel = new Intl.DateTimeFormat('fr-DZ', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false
+  }).format(now)
+
   return (
     <div className="app-shell">
       <aside className="sidebar">
@@ -63,7 +82,6 @@ export function AppShell({
           {primaryNavigation
             .filter((item) => {
               if (item.chiefOnly) return user.role === 'chief_doctor'
-              if (item.auditViewerOnly) return ['chief_doctor', 'assistant'].includes(user.role)
               return true
             })
             .map((item) => (
@@ -110,9 +128,15 @@ export function AppShell({
               <ChevronDown size={15} />
             </button>
           </div>
-          <div className="topbar__security">
-            <ClipboardList size={16} />
-            Données locales chiffrées
+          <div className="topbar__meta">
+            <div className="topbar__datetime">
+              <Clock3 size={17} />
+              <span><strong>{timeLabel}</strong><small>{dateLabel}</small></span>
+            </div>
+            <div className="topbar__security">
+              <ClipboardList size={16} />
+              Données locales chiffrées
+            </div>
           </div>
         </header>
         <div className="workspace__content">{children}</div>

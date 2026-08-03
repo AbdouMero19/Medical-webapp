@@ -78,7 +78,7 @@ describe('doctor ownership and role visibility', () => {
       phone: '0550 00 00 00'
     }, chief)
 
-    database.saveAppointment({
+    const doctorAAppointmentId = database.saveAppointment({
       doctorId: doctorA.id,
       patientId,
       startAt: '2026-08-10T09:00',
@@ -139,6 +139,7 @@ describe('doctor ownership and role visibility', () => {
     const treatmentToothId = database.getPatient(patientId, doctorA).treatments[0].teeth[0].id
     database.addTreatmentProgress({
       treatmentId,
+      appointmentId: doctorAAppointmentId,
       progressDate: '2026-08-10',
       generalNotes: 'Première séance',
       statusAfter: 'in_progress',
@@ -172,6 +173,8 @@ describe('doctor ownership and role visibility', () => {
 
     expect(doctorAView.treatments).toHaveLength(1)
     expect(doctorAView.treatments[0].status).toBe('completed')
+    expect(doctorAView.appointments.find((appointment) => appointment.id === doctorAAppointmentId)?.status)
+      .toBe('completed')
     expect(doctorAView.treatments[0].lastProgressAt).toBe('2026-08-10')
     expect(doctorAView.payments).toHaveLength(1)
     expect(doctorAView.treatments[0].teeth[0]).toMatchObject({
@@ -201,6 +204,7 @@ describe('doctor ownership and role visibility', () => {
 
     const auditActions = database.listAudit().map((event) => event.action)
     expect(auditActions).toContain('appointment.create')
+    expect(auditActions).toContain('appointment.status')
     expect(auditActions).toContain('treatment.create')
     expect(auditActions).toContain('treatment.progress')
     expect(auditActions).toContain('payment.create')
@@ -283,6 +287,80 @@ describe('doctor ownership and role visibility', () => {
     expect(database.listPatients('', false, assistant)[0].lastDoctorName).toBe('Docteur B')
     const progressAudit = database.listAudit().find((event) => event.action === 'treatment.progress')
     expect(progressAudit?.actorName).toBe('Assistante Test')
+  })
+
+  it('supports cancelled and absent statuses and releases cancelled time slots', () => {
+    const patientId = database.createPatient({
+      firstName: 'Créneau',
+      lastName: 'Libéré',
+      phone: ''
+    }, chief)
+    const cancelledId = database.saveAppointment({
+      doctorId: doctorA.id,
+      patientId,
+      startAt: '2026-09-01T11:00',
+      durationMinutes: 30,
+      reason: 'À annuler'
+    }, assistant)
+    database.setAppointmentStatus(cancelledId, 'cancelled', '', assistant)
+
+    const replacementId = database.saveAppointment({
+      doctorId: doctorA.id,
+      patientId,
+      startAt: '2026-09-01T11:00',
+      durationMinutes: 30,
+      reason: 'Créneau réutilisé'
+    }, assistant)
+    database.setAppointmentStatus(replacementId, 'missed', '', assistant)
+
+    const statuses = database.listAppointments(
+      '2026-09-01T00:00',
+      '2026-09-02T00:00',
+      assistant,
+      doctorA.id
+    ).map((appointment) => appointment.status)
+    expect(statuses).toEqual(['cancelled', 'missed'])
+  })
+
+  it('prevents completed and absent appointments from being modified', () => {
+    const patientId = database.createPatient({
+      firstName: 'Rendez-vous',
+      lastName: 'Verrouille',
+      phone: ''
+    }, chief)
+    const absentId = database.saveAppointment({
+      doctorId: doctorA.id,
+      patientId,
+      startAt: '2026-09-02T09:00',
+      durationMinutes: 30,
+      reason: 'Rendez-vous absent'
+    }, assistant)
+    const completedId = database.saveAppointment({
+      doctorId: doctorA.id,
+      patientId,
+      startAt: '2026-09-02T10:00',
+      durationMinutes: 30,
+      reason: 'Rendez-vous termine'
+    }, assistant)
+    database.setAppointmentStatus(absentId, 'missed', '', assistant)
+    database.setAppointmentStatus(completedId, 'completed', '', assistant)
+
+    for (const [id, startAt] of [[absentId, '2026-09-02T09:15'], [completedId, '2026-09-02T10:15']]) {
+      expect(() => database.saveAppointment({
+        id,
+        doctorId: doctorA.id,
+        patientId,
+        startAt,
+        durationMinutes: 45,
+        reason: 'Tentative de modification'
+      }, assistant)).toThrow(/ne peut plus .*modifi/)
+      expect(() => database.setAppointmentStatus(
+        id,
+        'scheduled',
+        '',
+        assistant
+      )).toThrow(/ne peut plus .*modifi/)
+    }
   })
 
   it('supports one-price global treatments and treatment-level payments', () => {

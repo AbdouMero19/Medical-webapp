@@ -21,9 +21,6 @@ const password = z.string().min(4, 'Le mot de passe doit contenir au moins 4 car
 const roleSchema = z.enum(['doctor', 'assistant'])
 const statusSchema = z.enum([
   'scheduled',
-  'confirmed',
-  'arrived',
-  'in_progress',
   'completed',
   'cancelled',
   'missed'
@@ -200,11 +197,7 @@ export function registerIpcHandlers(context: HandlerContext): void {
     return session
   }
   const requireAuditViewer = (): SessionUser => {
-    const session = requireUser()
-    if (!['chief_doctor', 'assistant'].includes(session.role)) {
-      throw new Error('Action réservée au chef docteur et aux assistants.')
-    }
-    return session
+    return requireUser()
   }
   const changed = (): void => scheduleAutomaticBackup()
 

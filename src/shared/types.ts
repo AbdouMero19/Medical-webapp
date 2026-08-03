@@ -1,9 +1,6 @@
 export type Role = 'chief_doctor' | 'doctor' | 'assistant'
 export type AppointmentStatus =
   | 'scheduled'
-  | 'confirmed'
-  | 'arrived'
-  | 'in_progress'
   | 'completed'
   | 'cancelled'
   | 'missed'
@@ -73,6 +70,7 @@ export interface Appointment {
   cancellationReason: string | null
   createdAt: string
   updatedAt: string
+  calendarOrder: number
 }
 
 export interface ToothEntry {

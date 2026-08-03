@@ -26,9 +26,7 @@ import {
 } from '../lib/format'
 
 const quickStatuses: AppointmentStatus[] = [
-  'confirmed',
-  'arrived',
-  'in_progress',
+  'scheduled',
   'completed',
   'missed',
   'cancelled'
@@ -55,15 +53,8 @@ export function DashboardPage({ onNavigate }: { onNavigate: (page: PageId) => vo
   }, [load])
 
   const updateStatus = async (id: string, status: AppointmentStatus) => {
-    let reason = ''
-    if (status === 'cancelled' || status === 'missed') {
-      reason = window.prompt(
-        status === 'cancelled' ? 'Motif de l’annulation :' : 'Note concernant l’absence :'
-      ) || ''
-      if (status === 'cancelled' && !reason) return
-    }
     try {
-      unwrap(await window.clinic.setAppointmentStatus({ id, status, reason }))
+      unwrap(await window.clinic.setAppointmentStatus({ id, status, reason: '' }))
       notify(`Rendez-vous marqué « ${statusLabels[status]} ».`)
       await load()
     } catch (error) {

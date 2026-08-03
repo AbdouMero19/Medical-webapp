@@ -21,6 +21,7 @@ export default function App() {
   const [boot, setBoot] = useState<BootstrapState | null>(null)
   const [page, setPage] = useState<PageId>('dashboard')
   const [navigationRevision, setNavigationRevision] = useState(0)
+  const [patientTargetId, setPatientTargetId] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
 
   const bootstrap = useCallback(async () => {
@@ -78,14 +79,21 @@ export default function App() {
   }
 
   const navigate = (destination: PageId) => {
+    setPatientTargetId(null)
     setPage(destination)
+    setNavigationRevision((current) => current + 1)
+  }
+
+  const openPatient = (patientId: string) => {
+    setPatientTargetId(patientId)
+    setPage('patients')
     setNavigationRevision((current) => current + 1)
   }
 
   const pageContent = {
     dashboard: <DashboardPage key={`dashboard-${navigationRevision}`} onNavigate={navigate} />,
-    appointments: <AppointmentsPage key={`appointments-${navigationRevision}`} user={boot.session} />,
-    patients: <PatientsPage key={`patients-${navigationRevision}`} user={boot.session} />,
+    appointments: <AppointmentsPage key={`appointments-${navigationRevision}`} user={boot.session} onOpenPatient={openPatient} />,
+    patients: <PatientsPage key={`patients-${navigationRevision}`} user={boot.session} initialPatientId={patientTargetId} />,
     archive: <ArchivePage key={`archive-${navigationRevision}`} />,
     audit: <AuditPage key={`audit-${navigationRevision}`} />,
     settings: <SettingsPage key={`settings-${navigationRevision}`} onClinicUpdated={refreshClinic} />

@@ -6,8 +6,8 @@ It is built with Electron, React, TypeScript and SQLite compiled to WebAssembly.
 ## Included in this MVP
 
 - Chief doctor, doctor and assistant accounts with enforced permissions
-- Doctor-owned appointment scheduling with per-doctor day and week calendars
-- Appointment rescheduling, cancellation, completion and missed-visit tracking
+- Doctor-owned scheduling with an hourly day view, weekly cards, monthly view, patient-record links, edge auto-scrolling, cross-week dragging and quick time editing
+- Waiting, completed, cancelled and absent appointment tracking
 - Patient search, medical history and soft archives
 - Doctor-assigned treatment plans that assistants can record, with per-tooth procedures or one-price global care
 - Patient care-team summaries showing previous and active treating doctors
@@ -18,6 +18,7 @@ It is built with Electron, React, TypeScript and SQLite compiled to WebAssembly.
 - Encrypted local SQLite persistence
 - Encrypted, integrity-checked backups and full-PC migration exports
 - Restore flow with a pre-restore emergency copy
+- Maximized startup with a live date and minute-precision clock in the header
 
 The interface is currently in French and the data model is prepared for future
 localization.

@@ -19,6 +19,7 @@ import {
   treatmentToothStatusLabels
 } from '../../lib/format'
 import { ToothIcon } from './ToothIcon'
+import { TreatmentAppointmentPicker } from './TreatmentAppointmentPicker'
 
 type ToothUpdate = TreatmentProgressInput['teeth'][number]
 
@@ -47,6 +48,7 @@ export function TreatmentProgressForm({
   const [nextTime, setNextTime] = useState('09:00')
   const [nextDuration, setNextDuration] = useState(30)
   const [nextReason, setNextReason] = useState('Suite du traitement')
+  const [pickerOpen, setPickerOpen] = useState(false)
 
   useEffect(() => {
     if (!open || !treatment) return
@@ -60,6 +62,7 @@ export function TreatmentProgressForm({
     setNextTime('09:00')
     setNextDuration(30)
     setNextReason(`Suite · ${treatment.title}`)
+    setPickerOpen(false)
   }, [open, treatment])
 
   const appointments = useMemo(() => treatment
@@ -137,8 +140,9 @@ export function TreatmentProgressForm({
   }
 
   return (
+    <>
     <Modal
-      open={open}
+      open={open && !pickerOpen}
       onClose={onClose}
       title="Nouvel avancement"
       description={`${treatment.title} · Dr. ${treatment.doctorName}`}
@@ -218,15 +222,20 @@ export function TreatmentProgressForm({
         </section>}
 
         <section className="form-section">
-          <button type="button" className={`follow-up-toggle ${scheduleNext ? 'is-active' : ''}`} onClick={() => setScheduleNext((current) => !current)}>
+          <button type="button" className={`follow-up-toggle ${scheduleNext ? 'is-active' : ''}`} onClick={() => setPickerOpen(true)}>
             <span>{scheduleNext ? <Check size={16} /> : <CalendarPlus size={16} />}</span>
-            <div><strong>{scheduleNext ? 'Prochain rendez-vous prévu' : 'Planifier la prochaine séance'}</strong><small>Le rendez-vous sera lié au même patient et au docteur responsable.</small></div>
+            <div><strong>{scheduleNext ? `${formatDateTime(`${nextDate}T${nextTime}`)} · Modifier le créneau` : 'Planifier la prochaine séance'}</strong><small>Consultez le calendrier du docteur, puis choisissez un jour et une heure libres.</small></div>
           </button>
           {scheduleNext && (
             <div className="follow-up-details">
-              <div className="form-grid form-grid--2">
-                <Field label="Date" required><Input type="date" value={nextDate} onChange={(event) => setNextDate(event.target.value)} required /></Field>
-                <Field label="Heure" required><Input type="time" step={900} value={nextTime} onChange={(event) => setNextTime(event.target.value)} required /></Field>
+              <div className="follow-up-selected-slot">
+                <span><CalendarPlus size={16} /></span>
+                <div><small>Créneau sélectionné</small><strong>{formatDateTime(`${nextDate}T${nextTime}`)}</strong></div>
+                <Button type="button" variant="ghost" size="sm" onClick={() => setPickerOpen(true)}>Changer</Button>
+                <Button type="button" variant="ghost" size="sm" onClick={() => {
+                  setScheduleNext(false)
+                  setNextDate('')
+                }}>Retirer</Button>
               </div>
               <div className="form-grid form-grid--2">
                 <Field label="Durée"><Select value={nextDuration} onChange={(event) => setNextDuration(Number(event.target.value))}>{[15, 20, 30, 45, 60, 90].map((duration) => <option key={duration} value={duration}>{duration} min</option>)}</Select></Field>
@@ -237,5 +246,21 @@ export function TreatmentProgressForm({
         </section>
       </form>
     </Modal>
+    <TreatmentAppointmentPicker
+      open={open && pickerOpen}
+      doctorId={treatment.doctorId}
+      doctorName={treatment.doctorName}
+      patientName={`${patient.firstName} ${patient.lastName}`}
+      durationMinutes={nextDuration}
+      selectedStartAt={scheduleNext && nextDate ? `${nextDate}T${nextTime}` : undefined}
+      onCancel={() => setPickerOpen(false)}
+      onSelect={(startAt) => {
+        setNextDate(startAt.slice(0, 10))
+        setNextTime(startAt.slice(11, 16))
+        setScheduleNext(true)
+        setPickerOpen(false)
+      }}
+    />
+    </>
   )
 }

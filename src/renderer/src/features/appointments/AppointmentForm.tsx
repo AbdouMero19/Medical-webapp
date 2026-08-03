@@ -32,6 +32,7 @@ export function AppointmentForm({
   onSaved,
   appointment,
   initialDate,
+  initialStartAt,
   initialDoctorId,
   user
 }: {
@@ -40,6 +41,7 @@ export function AppointmentForm({
   onSaved: () => void
   appointment?: Appointment | null
   initialDate?: string
+  initialStartAt?: string
   initialDoctorId?: string
   user: SessionUser
 }) {
@@ -93,13 +95,13 @@ export function AppointmentForm({
         doctorId: defaultDoctorId,
         guestName: '',
         guestPhone: '',
-        startAt: `${initialDate || dateTimeInputValue().slice(0, 10)}T${time}`,
+        startAt: initialStartAt || `${initialDate || dateTimeInputValue().slice(0, 10)}T${time}`,
         durationMinutes: 30,
         reason: '',
         notes: ''
       })
     }
-  }, [open, appointment, defaultDoctorId, initialDate, user])
+  }, [open, appointment, defaultDoctorId, initialDate, initialStartAt, user])
 
   const update = <K extends keyof AppointmentInput>(key: K, value: AppointmentInput[K]) => {
     setForm((current) => ({ ...current, [key]: value }))
