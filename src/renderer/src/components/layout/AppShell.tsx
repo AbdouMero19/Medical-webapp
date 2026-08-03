@@ -12,6 +12,7 @@ import {
 } from 'lucide-react'
 import type { ReactNode } from 'react'
 import type { ClinicSettings, SessionUser } from '../../../../shared/types'
+import { roleLabel } from '../../lib/roles'
 
 export type PageId = 'dashboard' | 'appointments' | 'patients' | 'archive' | 'audit' | 'settings'
 
@@ -28,13 +29,13 @@ const primaryNavigation: Array<{
   id: PageId
   label: string
   icon: typeof LayoutDashboard
-  doctorOnly?: boolean
+  chiefOnly?: boolean
 }> = [
   { id: 'dashboard', label: 'Vue d’ensemble', icon: LayoutDashboard },
   { id: 'appointments', label: 'Rendez-vous', icon: CalendarDays },
   { id: 'patients', label: 'Patients', icon: UsersRound },
-  { id: 'archive', label: 'Archives', icon: Archive, doctorOnly: true },
-  { id: 'audit', label: 'Journal d’activité', icon: ShieldCheck, doctorOnly: true }
+  { id: 'archive', label: 'Archives', icon: Archive, chiefOnly: true },
+  { id: 'audit', label: 'Journal d’activité', icon: ShieldCheck, chiefOnly: true }
 ]
 
 export function AppShell({
@@ -59,7 +60,7 @@ export function AppShell({
         <nav className="sidebar__nav">
           <span className="sidebar__label">Espace de travail</span>
           {primaryNavigation
-            .filter((item) => !item.doctorOnly || user.role === 'doctor')
+            .filter((item) => !item.chiefOnly || user.role === 'chief_doctor')
             .map((item) => (
               <button
                 key={item.id}
@@ -73,7 +74,7 @@ export function AppShell({
         </nav>
 
         <div className="sidebar__bottom">
-          {user.role === 'doctor' && (
+          {user.role === 'chief_doctor' && (
             <button
               className={page === 'settings' ? 'nav-item nav-item--active' : 'nav-item'}
               onClick={() => onNavigate('settings')}
@@ -86,7 +87,7 @@ export function AppShell({
             <div className="avatar">{user.displayName.slice(0, 2).toUpperCase()}</div>
             <div className="user-card__identity">
               <strong>{user.displayName}</strong>
-              <span>{user.role === 'doctor' ? 'Docteur' : 'Assistant(e)'}</span>
+              <span>{roleLabel(user.role)}</span>
             </div>
             <button className="icon-button icon-button--dark" onClick={onLock} title="Verrouiller">
               <LockKeyhole size={17} />

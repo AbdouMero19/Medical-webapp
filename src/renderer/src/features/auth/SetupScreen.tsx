@@ -58,8 +58,8 @@ export function SetupScreen({
   }
 
   const restore = async () => {
-    if (!restorePassphrase) {
-      notify('Saisissez le mot de passe de récupération.', 'error')
+    if (restorePassphrase.length < 4) {
+      notify('Le mot de passe de récupération doit contenir au moins 4 caractères.', 'error')
       return
     }
     try {
@@ -168,13 +168,13 @@ export function SetupScreen({
                     required
                   />
                 </Field>
-                <Field label="Mot de passe" hint="Au moins 8 caractères" required>
+                <Field label="Mot de passe" hint="Au moins 4 caractères" required>
                   <Input
                     value={form.password}
                     onChange={(event) => update('password', event.target.value)}
                     type="password"
                     autoComplete="new-password"
-                    minLength={8}
+                    minLength={4}
                     required
                   />
                 </Field>
@@ -211,6 +211,7 @@ export function SetupScreen({
                 placeholder="Mot de passe de récupération"
                 value={restorePassphrase}
                 onChange={(event) => setRestorePassphrase(event.target.value)}
+                minLength={4}
               />
               <Button
                 variant="secondary"

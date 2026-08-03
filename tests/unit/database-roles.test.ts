@@ -1,0 +1,413 @@
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+vi.mock('electron', () => ({
+  safeStorage: {
+    isEncryptionAvailable: () => true,
+    encryptString: (value: string) => Buffer.from(value, 'utf8'),
+    decryptString: (value: Buffer) => value.toString('utf8')
+  }
+}))
+
+import type { SessionUser } from '../../src/shared/types'
+import { ClinicDatabase } from '../../src/main/services/database'
+import { EncryptedSqlite } from '../../src/main/services/encryptedSqlite'
+import { hashPassword } from '../../src/main/services/security'
+
+describe('doctor ownership and role visibility', () => {
+  let directory: string
+  let database: ClinicDatabase
+  let chief: SessionUser
+  let doctorA: SessionUser
+  let doctorB: SessionUser
+  let assistant: SessionUser
+
+  beforeEach(async () => {
+    directory = fs.mkdtempSync(path.join(os.tmpdir(), 'dentia-role-test-'))
+    database = new ClinicDatabase(directory)
+    await database.open()
+    chief = database.setup({
+      clinicName: 'Cabinet test',
+      doctorName: 'Chef Test',
+      username: 'chef',
+      password: '1234'
+    })
+
+    const doctorAId = database.createUser({
+      username: 'docteur-a',
+      displayName: 'Docteur A',
+      password: '1234',
+      role: 'doctor'
+    }, chief.id)
+    const doctorBId = database.createUser({
+      username: 'docteur-b',
+      displayName: 'Docteur B',
+      password: '1234',
+      role: 'doctor'
+    }, chief.id)
+    const assistantId = database.createUser({
+      username: 'assistant',
+      displayName: 'Assistante Test',
+      password: '1234',
+      role: 'assistant'
+    }, chief.id)
+
+    doctorA = { id: doctorAId, username: 'docteur-a', displayName: 'Docteur A', role: 'doctor' }
+    doctorB = { id: doctorBId, username: 'docteur-b', displayName: 'Docteur B', role: 'doctor' }
+    assistant = { id: assistantId, username: 'assistant', displayName: 'Assistante Test', role: 'assistant' }
+  })
+
+  afterEach(() => {
+    database.close()
+    fs.rmSync(directory, { recursive: true, force: true })
+  })
+
+  it('assigns activity to doctors and scopes regular doctors to their own records', () => {
+    expect(chief.role).toBe('chief_doctor')
+    expect(database.listDoctors().map((doctor) => doctor.id)).toEqual([
+      chief.id,
+      doctorA.id,
+      doctorB.id
+    ])
+
+    const patientId = database.createPatient({
+      firstName: 'Nadia',
+      lastName: 'Bensalem',
+      phone: '0550 00 00 00'
+    }, chief)
+
+    database.saveAppointment({
+      doctorId: doctorA.id,
+      patientId,
+      startAt: '2026-08-10T09:00',
+      durationMinutes: 30,
+      reason: 'Consultation'
+    }, assistant)
+
+    expect(database.listAppointments('2026-08-10T00:00', '2026-08-11T00:00', doctorA)).toHaveLength(1)
+    expect(database.listAppointments('2026-08-10T00:00', '2026-08-11T00:00', doctorB)).toHaveLength(0)
+    expect(database.listAppointments('2026-08-10T00:00', '2026-08-11T00:00', chief)).toHaveLength(1)
+
+    const treatmentId = database.saveTreatment({
+      patientId,
+      title: 'Traitement carie 16',
+      diagnosis: 'Carie',
+      scope: 'selected',
+      startedAt: '2026-08-10',
+      teeth: [{
+        toothCode: '16',
+        procedureName: 'Composite',
+        plannedPriceMinor: 200000
+      }]
+    }, doctorA)
+    const treatmentToothId = database.getPatient(patientId, doctorA).treatments[0].teeth[0].id
+    database.addTreatmentProgress({
+      treatmentId,
+      progressDate: '2026-08-10',
+      generalNotes: 'Première séance',
+      statusAfter: 'in_progress',
+      teeth: [{
+        treatmentToothId,
+        toothCode: '16',
+        notes: 'Préparation terminée',
+        statusAfter: 'completed'
+      }],
+      nextAppointment: {
+        startAt: '2026-08-17T10:00',
+        durationMinutes: 30,
+        reason: 'Contrôle'
+      }
+    }, doctorA)
+
+    database.recordPayment(
+      patientId,
+      doctorA.id,
+      100000,
+      '2026-08-10',
+      'Espèces',
+      [{ treatmentId, toothCode: '16', amountMinor: 100000 }],
+      assistant
+    )
+
+    const doctorAView = database.getPatient(patientId, doctorA)
+    const doctorBView = database.getPatient(patientId, doctorB)
+    const chiefView = database.getPatient(patientId, chief)
+    const assistantView = database.getPatient(patientId, assistant)
+
+    expect(doctorAView.treatments).toHaveLength(1)
+    expect(doctorAView.treatments[0].status).toBe('completed')
+    expect(doctorAView.treatments[0].lastProgressAt).toBe('2026-08-10')
+    expect(doctorAView.payments).toHaveLength(1)
+    expect(doctorAView.treatments[0].teeth[0]).toMatchObject({
+      toothCode: '16',
+      status: 'completed',
+      chargedMinor: 200000,
+      paidMinor: 100000,
+      balanceMinor: 100000
+    })
+    expect(doctorAView.payments[0].allocations[0]).toMatchObject({
+      treatmentId,
+      toothCode: '16',
+      amountMinor: 100000
+    })
+    expect(doctorBView.treatments).toHaveLength(0)
+    expect(doctorBView.payments).toHaveLength(0)
+    expect(chiefView.treatments[0].doctorName).toBe('Docteur A')
+    expect(chiefView.payments[0].doctorName).toBe('Docteur A')
+    expect(assistantView.treatments[0].progress).toHaveLength(0)
+    expect(assistantView.payments).toHaveLength(1)
+
+    const auditActions = database.listAudit().map((event) => event.action)
+    expect(auditActions).toContain('appointment.create')
+    expect(auditActions).toContain('treatment.create')
+    expect(auditActions).toContain('treatment.progress')
+    expect(auditActions).toContain('payment.create')
+    expect(auditActions.some((action) => action.startsWith('patient.'))).toBe(false)
+    expect(auditActions.some((action) => action.startsWith('user.'))).toBe(false)
+  })
+
+  it('supports one-price global treatments and treatment-level payments', () => {
+    const patientId = database.createPatient({
+      firstName: 'Global',
+      lastName: 'Treatment',
+      phone: ''
+    }, chief)
+    const treatmentId = database.saveTreatment({
+      patientId,
+      title: 'Blanchiment',
+      diagnosis: '',
+      scope: 'all',
+      procedureName: 'Blanchiment complet',
+      plannedPriceMinor: 320000,
+      startedAt: '2026-08-11',
+      teeth: []
+    }, doctorA)
+    const beforeInvoice = database.getPatient(patientId, doctorA).treatments[0]
+    expect(beforeInvoice.chargedMinor).toBe(0)
+    expect(beforeInvoice.balanceMinor).toBe(0)
+    expect(() => database.recordPayment(
+      patientId,
+      doctorA.id,
+      10000,
+      '2026-08-11',
+      'Paiement avant facturation',
+      [{ treatmentId, toothCode: null, amountMinor: 10000 }],
+      doctorA
+    )).toThrow('facturé')
+    database.addTreatmentProgress({
+      treatmentId,
+      progressDate: '2026-08-11',
+      generalNotes: 'Traitement global terminé',
+      statusAfter: 'completed',
+      teeth: []
+    }, doctorA)
+    database.recordPayment(
+      patientId,
+      doctorA.id,
+      50000,
+      '2026-08-11',
+      'Acompte traitement',
+      [{ treatmentId, toothCode: null, amountMinor: 50000 }],
+      doctorA
+    )
+    database.recordPayment(
+      patientId,
+      doctorA.id,
+      10000,
+      '2026-08-12',
+      'Paiement global patient',
+      [],
+      doctorA
+    )
+
+    const detail = database.getPatient(patientId, doctorA)
+    expect(detail.treatments[0].scope).toBe('all')
+    expect(detail.treatments[0].procedureName).toBe('Blanchiment complet')
+    expect(detail.treatments[0].estimatedTotalMinor).toBe(320000)
+    expect(detail.treatments[0].teeth).toHaveLength(0)
+    expect(detail.treatments[0].chargedMinor).toBe(320000)
+    expect(detail.treatments[0].paidMinor).toBe(50000)
+    expect(detail.treatments[0].balanceMinor).toBe(270000)
+    const treatmentPayment = detail.payments.find((payment) => payment.allocations.length > 0)
+    expect(treatmentPayment?.allocations[0]).toMatchObject({
+      treatmentId,
+      toothCode: null,
+      amountMinor: 50000
+    })
+    expect(detail.payments.some((payment) => payment.allocations.length === 0)).toBe(true)
+
+    const selectedTreatmentId = database.saveTreatment({
+      patientId,
+      title: 'Traitement sélectionné terminé globalement',
+      diagnosis: '',
+      scope: 'selected',
+      startedAt: '2026-08-13',
+      teeth: [
+        { toothCode: '11', procedureName: 'Composite', plannedPriceMinor: 100000 },
+        { toothCode: '12', procedureName: 'Composite', plannedPriceMinor: 100000 }
+      ]
+    }, doctorA)
+    database.addTreatmentProgress({
+      treatmentId: selectedTreatmentId,
+      progressDate: '2026-08-13',
+      statusAfter: 'completed',
+      teeth: []
+    }, doctorA)
+
+    const refreshed = database.getPatient(patientId, doctorA)
+    const selectedTreatment = refreshed.treatments.find((item) => item.id === selectedTreatmentId)
+    expect(refreshed.treatments[0].id).toBe(selectedTreatmentId)
+    expect(refreshed.treatments.at(-1)?.id).toBe(treatmentId)
+    expect(selectedTreatment?.status).toBe('completed')
+    expect(selectedTreatment?.teeth.every((tooth) => tooth.status === 'completed')).toBe(true)
+  })
+})
+
+describe('role ownership migration', () => {
+  it('promotes the original doctor and preserves legacy clinical activity', async () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'dentia-migration-test-'))
+    const databasePath = path.join(directory, 'dentia.sqlite')
+    const keyPath = path.join(directory, 'dentia.key')
+    const key = '11'.repeat(32)
+    const legacy = await EncryptedSqlite.create(databasePath, key)
+    legacy.exec(`
+      CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      INSERT INTO meta (key, value) VALUES ('schema_version', '3');
+
+      CREATE TABLE users (
+        id TEXT PRIMARY KEY,
+        username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        display_name TEXT NOT NULL,
+        role TEXT NOT NULL CHECK (role IN ('doctor', 'assistant')),
+        password_hash TEXT NOT NULL,
+        is_active INTEGER NOT NULL DEFAULT 1,
+        last_login_at TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE patients (
+        id TEXT PRIMARY KEY,
+        patient_number TEXT NOT NULL UNIQUE,
+        first_name TEXT NOT NULL,
+        last_name TEXT NOT NULL,
+        phone TEXT NOT NULL DEFAULT '',
+        email TEXT NOT NULL DEFAULT '',
+        date_of_birth TEXT,
+        gender TEXT,
+        address TEXT NOT NULL DEFAULT '',
+        occupation TEXT NOT NULL DEFAULT '',
+        emergency_contact TEXT NOT NULL DEFAULT '',
+        allergies TEXT NOT NULL DEFAULT '',
+        chronic_conditions TEXT NOT NULL DEFAULT '',
+        medications TEXT NOT NULL DEFAULT '',
+        medical_notes TEXT NOT NULL DEFAULT '',
+        created_by TEXT NOT NULL REFERENCES users(id),
+        archived_at TEXT,
+        archived_by TEXT REFERENCES users(id),
+        archive_reason TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE appointments (
+        id TEXT PRIMARY KEY,
+        patient_id TEXT REFERENCES patients(id),
+        guest_name TEXT,
+        guest_phone TEXT,
+        start_at TEXT NOT NULL,
+        duration_minutes INTEGER NOT NULL,
+        reason TEXT NOT NULL,
+        notes TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL,
+        cancellation_reason TEXT,
+        created_by TEXT NOT NULL REFERENCES users(id),
+        updated_by TEXT NOT NULL REFERENCES users(id),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE visits (
+        id TEXT PRIMARY KEY,
+        patient_id TEXT NOT NULL REFERENCES patients(id),
+        appointment_id TEXT REFERENCES appointments(id),
+        visit_date TEXT NOT NULL,
+        symptoms TEXT NOT NULL DEFAULT '',
+        diagnosis TEXT NOT NULL DEFAULT '',
+        clinical_notes TEXT NOT NULL DEFAULT '',
+        follow_up_date TEXT,
+        follow_up_appointment_id TEXT REFERENCES appointments(id),
+        status TEXT NOT NULL,
+        created_by TEXT NOT NULL REFERENCES users(id),
+        updated_by TEXT NOT NULL REFERENCES users(id),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE payments (
+        id TEXT PRIMARY KEY,
+        patient_id TEXT NOT NULL REFERENCES patients(id),
+        amount_minor INTEGER NOT NULL,
+        paid_at TEXT NOT NULL,
+        note TEXT NOT NULL DEFAULT '',
+        receipt_number TEXT NOT NULL UNIQUE,
+        created_by TEXT NOT NULL REFERENCES users(id),
+        created_at TEXT NOT NULL,
+        voided_at TEXT,
+        voided_by TEXT REFERENCES users(id),
+        void_reason TEXT
+      );
+    `)
+    legacy.prepare(`
+      INSERT INTO users (
+        id, username, display_name, role, password_hash,
+        is_active, created_at, updated_at
+      ) VALUES (?, ?, ?, 'doctor', ?, 1, ?, ?)
+    `).run('legacy-doctor', 'legacy', 'Docteur Historique', hashPassword('1234'), '2025-01-01', '2025-01-01')
+    legacy.prepare(`
+      INSERT INTO patients (
+        id, patient_number, first_name, last_name, phone, created_by, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run('legacy-patient', 'P-00001', 'Patient', 'Historique', '0550', 'legacy-doctor', '2025-01-01', '2025-01-01')
+    legacy.prepare(`
+      INSERT INTO appointments (
+        id, patient_id, start_at, duration_minutes, reason, notes, status,
+        created_by, updated_by, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, '', 'scheduled', ?, ?, ?, ?)
+    `).run('legacy-appointment', 'legacy-patient', '2026-08-20T09:00', 30, 'Ancien rendez-vous', 'legacy-doctor', 'legacy-doctor', '2025-01-01', '2025-01-01')
+    legacy.prepare(`
+      INSERT INTO visits (
+        id, patient_id, appointment_id, visit_date, diagnosis, status,
+        created_by, updated_by, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, 'completed', ?, ?, ?, ?)
+    `).run('legacy-visit', 'legacy-patient', 'legacy-appointment', '2025-01-01', 'Ancien diagnostic', 'legacy-doctor', 'legacy-doctor', '2025-01-01', '2025-01-01')
+    legacy.prepare(`
+      INSERT INTO payments (
+        id, patient_id, amount_minor, paid_at, receipt_number, created_by, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?)
+    `).run('legacy-payment', 'legacy-patient', 100000, '2025-01-01', 'REC-2025-00001', 'legacy-doctor', '2025-01-01')
+    legacy.close()
+    fs.writeFileSync(keyPath, Buffer.from(key, 'utf8'))
+
+    const upgraded = new ClinicDatabase(directory)
+    try {
+      await upgraded.open()
+      const chief = upgraded.authenticate('legacy', '1234')
+      expect(chief?.role).toBe('chief_doctor')
+      expect(upgraded.listAppointments(
+        '2026-08-20T00:00',
+        '2026-08-21T00:00',
+        chief as SessionUser
+      )[0].doctorName).toBe('Docteur Historique')
+      const patient = upgraded.getPatient('legacy-patient', chief as SessionUser)
+      expect(patient.treatments[0].doctorName).toBe('Docteur Historique')
+      expect(patient.treatments[0].progress).toHaveLength(1)
+      expect(patient.payments[0].doctorName).toBe('Docteur Historique')
+    } finally {
+      upgraded.close()
+      fs.rmSync(directory, { recursive: true, force: true })
+    }
+  })
+})

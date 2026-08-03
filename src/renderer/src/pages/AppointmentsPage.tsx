@@ -26,7 +26,7 @@ import {
 
 type CalendarView = 'day' | 'week'
 
-export function AppointmentsPage({ user: _user }: { user: SessionUser }) {
+export function AppointmentsPage({ user }: { user: SessionUser }) {
   const notify = useToast()
   const [selectedDate, setSelectedDate] = useState(dateInputValue())
   const [calendarView, setCalendarView] = useState<CalendarView>('day')
@@ -227,6 +227,7 @@ export function AppointmentsPage({ user: _user }: { user: SessionUser }) {
         onSaved={load}
         appointment={editing}
         initialDate={selectedDate}
+        user={user}
       />
     </div>
   )

@@ -5,6 +5,7 @@ import { Button } from '../../components/ui/Button'
 import { Field, Input, Select } from '../../components/ui/FormField'
 import { useToast } from '../../components/ui/Toast'
 import { errorMessage, unwrap } from '../../lib/api'
+import { roleLabel } from '../../lib/roles'
 
 export function LoginScreen({
   clinic,
@@ -72,7 +73,9 @@ export function LoginScreen({
               {users.length === 0 && <option value="">Chargement des utilisateurs…</option>}
               {users.map((user) => (
                 <option key={user.id} value={user.username}>
-                  {user.displayName ? `${user.displayName} (${user.username})` : user.username}
+                  {user.displayName
+                    ? `${user.displayName} · ${roleLabel(user.role)} (${user.username})`
+                    : user.username}
                 </option>
               ))}
             </Select>

@@ -230,7 +230,7 @@ export function BackupSettings() {
           <Field
             label="Mot de passe de récupération"
             hint={action === 'configure' || action === 'export'
-              ? 'Au moins 10 caractères. Notez-le dans un lieu sûr.'
+              ? 'Au moins 4 caractères ou chiffres. Notez-le dans un lieu sûr.'
               : 'Le mot de passe utilisé lors de la création de la copie.'}
             required
           >
@@ -238,7 +238,7 @@ export function BackupSettings() {
               type="password"
               value={passphrase}
               onChange={(event) => setPassphrase(event.target.value)}
-              minLength={action === 'restore' ? 1 : 10}
+              minLength={4}
               autoFocus
               required
             />

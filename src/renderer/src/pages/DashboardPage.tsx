@@ -97,7 +97,7 @@ export function DashboardPage({ onNavigate }: { onNavigate: (page: PageId) => vo
           <div className="metric-card__icon metric-card__icon--blue"><UserRoundCheck size={21} /></div>
           <span>Patients en attente</span>
           <strong>{data?.counts.waiting ?? '—'}</strong>
-          <small>{data?.counts.completed ?? 0} visite(s) terminée(s)</small>
+          <small>{data?.counts.completed ?? 0} rendez-vous terminé(s)</small>
         </article>
         <article className="metric-card">
           <div className="metric-card__icon metric-card__icon--sand"><UsersRound size={21} /></div>
@@ -173,7 +173,7 @@ export function DashboardPage({ onNavigate }: { onNavigate: (page: PageId) => vo
                 description="Aucun rendez-vous n’est prévu aujourd’hui."
                 action={
                   <Button size="sm" onClick={() => onNavigate('appointments')}>
-                    Planifier une visite
+                    Planifier un rendez-vous
                   </Button>
                 }
               />
@@ -208,7 +208,7 @@ export function DashboardPage({ onNavigate }: { onNavigate: (page: PageId) => vo
           <article className="mini-panel">
             <span className="eyebrow">Résumé du jour</span>
             <div className="mini-stat">
-              <span><CheckCircle2 size={16} /> Visites terminées</span>
+              <span><CheckCircle2 size={16} /> Rendez-vous terminés</span>
               <strong>{data?.counts.completed || 0}</strong>
             </div>
             <div className="mini-stat">

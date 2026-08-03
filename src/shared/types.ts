@@ -1,4 +1,4 @@
-export type Role = 'doctor' | 'assistant'
+export type Role = 'chief_doctor' | 'doctor' | 'assistant'
 export type AppointmentStatus =
   | 'scheduled'
   | 'confirmed'
@@ -7,6 +7,9 @@ export type AppointmentStatus =
   | 'completed'
   | 'cancelled'
   | 'missed'
+export type TreatmentScope = 'all' | 'selected'
+export type TreatmentStatus = 'planned' | 'in_progress' | 'paused' | 'monitoring' | 'completed' | 'cancelled'
+export type TreatmentToothStatus = 'planned' | 'in_progress' | 'completed'
 
 export interface SessionUser {
   id: string
@@ -55,6 +58,8 @@ export interface PatientSummary {
 
 export interface Appointment {
   id: string
+  doctorId: string
+  doctorName: string
   patientId: string | null
   patientName: string
   patientNumber: string
@@ -79,6 +84,8 @@ export interface ToothEntry {
 
 export interface Visit {
   id: string
+  doctorId: string
+  doctorName: string
   patientId: string
   appointmentId: string | null
   visitDate: string
@@ -86,6 +93,7 @@ export interface Visit {
   diagnosis: string
   clinicalNotes: string
   followUpDate: string | null
+  followUpAppointmentId: string | null
   status: 'draft' | 'completed'
   teeth: ToothEntry[]
   procedures: VisitProcedure[]
@@ -103,6 +111,8 @@ export interface VisitProcedure {
 
 export interface Payment {
   id: string
+  doctorId: string
+  doctorName: string
   amountMinor: number
   paidAt: string
   note: string
@@ -110,6 +120,15 @@ export interface Payment {
   voidedAt: string | null
   voidReason: string | null
   createdByName: string
+  allocations: PaymentAllocation[]
+}
+
+export interface PaymentAllocation {
+  id: string
+  treatmentId: string | null
+  treatmentTitle: string | null
+  toothCode: string | null
+  amountMinor: number
 }
 
 export interface Charge {
@@ -131,9 +150,68 @@ export interface PatientDetail extends PatientSummary {
   medications: string
   medicalNotes: string
   appointments: Appointment[]
-  visits: Visit[]
+  treatments: Treatment[]
   payments: Payment[]
   charges: Charge[]
+}
+
+export interface TreatmentTooth {
+  id: string
+  toothCode: string
+  procedureId: string | null
+  procedureName: string
+  plannedPriceMinor: number
+  status: TreatmentToothStatus
+  notes: string
+  chargedMinor: number
+  paidMinor: number
+  balanceMinor: number
+}
+
+export interface TreatmentProgressTooth {
+  id: string
+  treatmentToothId: string | null
+  toothCode: string
+  notes: string
+  statusAfter: TreatmentToothStatus
+}
+
+export interface TreatmentProgress {
+  id: string
+  appointmentId: string | null
+  progressDate: string
+  generalNotes: string
+  statusAfter: TreatmentStatus
+  doctorId: string
+  doctorName: string
+  teeth: TreatmentProgressTooth[]
+  createdAt: string
+}
+
+export interface Treatment {
+  id: string
+  patientId: string
+  doctorId: string
+  doctorName: string
+  title: string
+  diagnosis: string
+  description: string
+  scope: TreatmentScope
+  procedureId: string | null
+  procedureName: string
+  plannedPriceMinor: number
+  status: TreatmentStatus
+  startedAt: string
+  completedAt: string | null
+  lastProgressAt: string | null
+  estimatedTotalMinor: number
+  chargedMinor: number
+  paidMinor: number
+  balanceMinor: number
+  teeth: TreatmentTooth[]
+  progress: TreatmentProgress[]
+  createdAt: string
+  updatedAt: string
 }
 
 export interface Procedure {
@@ -225,6 +303,7 @@ export interface PatientInput {
 
 export interface AppointmentInput {
   id?: string
+  doctorId?: string
   patientId?: string | null
   guestName?: string
   guestPhone?: string
@@ -243,6 +322,12 @@ export interface VisitInput {
   diagnosis: string
   clinicalNotes?: string
   followUpDate?: string | null
+  followUpAppointment?: {
+    startAt: string
+    durationMinutes: number
+    reason: string
+    notes?: string
+  }
   status: 'draft' | 'completed'
   teeth: Array<{
     toothCode: string
@@ -256,6 +341,48 @@ export interface VisitInput {
     quantity: number
     unitPriceMinor: number
   }>
+}
+
+export interface TreatmentInput {
+  id?: string
+  patientId: string
+  doctorId?: string
+  title: string
+  diagnosis: string
+  description?: string
+  scope: TreatmentScope
+  procedureId?: string | null
+  procedureName?: string
+  plannedPriceMinor?: number
+  startedAt: string
+  status?: TreatmentStatus
+  teeth: Array<{
+    toothCode: string
+    procedureId?: string | null
+    procedureName: string
+    plannedPriceMinor: number
+    notes?: string
+  }>
+}
+
+export interface TreatmentProgressInput {
+  treatmentId: string
+  appointmentId?: string | null
+  progressDate: string
+  generalNotes?: string
+  statusAfter: TreatmentStatus
+  teeth: Array<{
+    treatmentToothId?: string | null
+    toothCode: string
+    notes?: string
+    statusAfter: TreatmentToothStatus
+  }>
+  nextAppointment?: {
+    startAt: string
+    durationMinutes: number
+    reason: string
+    notes?: string
+  }
 }
 
 export interface ClinicApi {
@@ -277,12 +404,19 @@ export interface ClinicApi {
     status: AppointmentStatus
     reason?: string
   }) => Promise<ApiResult>
-  saveVisit: (input: VisitInput) => Promise<ApiResult<{ id: string }>>
+  saveTreatment: (input: TreatmentInput) => Promise<ApiResult<{ id: string }>>
+  addTreatmentProgress: (input: TreatmentProgressInput) => Promise<ApiResult<{ id: string }>>
   recordPayment: (input: {
     patientId: string
+    doctorId?: string
     amountMinor: number
     paidAt: string
     note?: string
+    allocations?: Array<{
+      treatmentId: string
+      toothCode?: string | null
+      amountMinor: number
+    }>
   }) => Promise<ApiResult<{ id: string; receiptNumber: string }>>
   voidPayment: (input: { id: string; reason: string }) => Promise<ApiResult>
   listProcedures: (includeArchived?: boolean) => Promise<ApiResult<Procedure[]>>
@@ -296,6 +430,7 @@ export interface ClinicApi {
   getSettings: () => Promise<ApiResult<ClinicSettings>>
   updateSettings: (input: Partial<ClinicSettings>) => Promise<ApiResult>
   listUsers: () => Promise<ApiResult<UserAccount[]>>
+  listDoctors: () => Promise<ApiResult<PublicUser[]>>
   listPublicUsers: () => Promise<ApiResult<PublicUser[]>>
   createUser: (input: {
     username: string

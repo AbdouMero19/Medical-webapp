@@ -1,6 +1,10 @@
 import { format, parseISO } from 'date-fns'
 import { fr } from 'date-fns/locale'
-import type { AppointmentStatus } from '../../../shared/types'
+import type {
+  AppointmentStatus,
+  TreatmentStatus,
+  TreatmentToothStatus
+} from '../../../shared/types'
 
 export function formatMoney(amountMinor: number): string {
   return new Intl.NumberFormat('fr-DZ', {
@@ -59,37 +63,35 @@ export const statusLabels: Record<AppointmentStatus, string> = {
   missed: 'Absent'
 }
 
+export const treatmentStatusLabels: Record<TreatmentStatus, string> = {
+  planned: 'Planifié',
+  in_progress: 'En cours',
+  paused: 'En pause',
+  monitoring: 'Sous surveillance',
+  completed: 'Terminé',
+  cancelled: 'Annulé'
+}
+
+export const treatmentToothStatusLabels: Record<TreatmentToothStatus, string> = {
+  planned: 'À faire',
+  in_progress: 'En cours',
+  completed: 'Terminée'
+}
+
 export const auditLabels: Record<string, string> = {
   'auth.login': 'Connexion',
   'auth.logout': 'Déconnexion',
   'auth.lock': 'Verrouillage',
   'auth.login_failed': 'Échec de connexion',
-  'cabinet.setup': 'Configuration du cabinet',
-  'patient.create': 'Patient créé',
-  'patient.update': 'Patient modifié',
-  'patient.view': 'Dossier consulté',
-  'patient.archive': 'Patient archivé',
-  'patient.restore': 'Patient restauré',
   'appointment.create': 'Rendez-vous créé',
   'appointment.update': 'Rendez-vous modifié',
   'appointment.status': 'Statut du rendez-vous',
-  'visit.create': 'Visite créée',
-  'visit.update': 'Visite modifiée',
+  'treatment.create': 'Traitement créé',
+  'treatment.update': 'Traitement modifié',
+  'treatment.progress': 'Avancement ajouté',
+  'treatment.complete': 'Traitement terminé',
   'payment.create': 'Paiement encaissé',
-  'payment.void': 'Paiement annulé',
-  'procedure.create': 'Acte créé',
-  'procedure.update': 'Acte modifié',
-  'procedure.archive': 'Acte archivé',
-  'procedure.restore': 'Acte restauré',
-  'settings.update': 'Paramètres modifiés',
-  'user.create': 'Compte créé',
-  'user.enable': 'Compte activé',
-  'user.disable': 'Compte désactivé',
-  'backup.configure': 'Sauvegarde configurée',
-  'backup.manual': 'Sauvegarde manuelle',
-  'backup.automatic': 'Sauvegarde automatique',
-  'backup.export': 'Export complet',
-  'backup.restore': 'Sauvegarde restaurée'
+  'payment.void': 'Paiement annulé'
 }
 
 export const auditEntityLabels: Record<string, string> = {
@@ -97,7 +99,7 @@ export const auditEntityLabels: Record<string, string> = {
   user: 'Compte utilisateur',
   patient: 'Dossier patient',
   appointment: 'Rendez-vous',
-  visit: 'Visite',
+  treatment: 'Traitement',
   payment: 'Paiement',
   procedure: 'Acte',
   backup: 'Sauvegarde'

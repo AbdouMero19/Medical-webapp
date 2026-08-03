@@ -2,7 +2,9 @@ import { useEffect, useState, type FormEvent } from 'react'
 import type {
   Appointment,
   AppointmentInput,
-  PatientSummary
+  PatientSummary,
+  PublicUser,
+  SessionUser
 } from '../../../../shared/types'
 import { Button } from '../../components/ui/Button'
 import { Field, Input, Select, Textarea } from '../../components/ui/FormField'
@@ -18,20 +20,24 @@ export function AppointmentForm({
   onClose,
   onSaved,
   appointment,
-  initialDate
+  initialDate,
+  user
 }: {
   open: boolean
   onClose: () => void
   onSaved: () => void
   appointment?: Appointment | null
   initialDate?: string
+  user: SessionUser
 }) {
   const notify = useToast()
   const [patients, setPatients] = useState<PatientSummary[]>([])
+  const [doctors, setDoctors] = useState<PublicUser[]>([])
   const [saving, setSaving] = useState(false)
   const [patientMode, setPatientMode] = useState<PatientMode>('registered')
   const [form, setForm] = useState<AppointmentInput>({
     patientId: null,
+    doctorId: user.role === 'assistant' ? '' : user.id,
     guestName: '',
     guestPhone: '',
     startAt: dateTimeInputValue(),
@@ -45,11 +51,15 @@ export function AppointmentForm({
     void window.clinic.listPatients().then((result) => {
       if (result.ok) setPatients(result.data)
     })
+    void window.clinic.listDoctors().then((result) => {
+      if (result.ok) setDoctors(result.data)
+    })
     if (appointment) {
       const mode = appointment.patientId ? 'registered' : 'without_record'
       setPatientMode(mode)
       setForm({
         id: appointment.id,
+        doctorId: appointment.doctorId,
         patientId: appointment.patientId,
         guestName: mode === 'without_record' ? appointment.patientName : '',
         guestPhone: mode === 'without_record' ? appointment.phone : '',
@@ -64,6 +74,7 @@ export function AppointmentForm({
       setPatientMode('registered')
       setForm({
         patientId: null,
+        doctorId: user.role === 'assistant' ? '' : user.id,
         guestName: '',
         guestPhone: '',
         startAt: `${initialDate || dateTimeInputValue().slice(0, 10)}T${time}`,
@@ -72,7 +83,7 @@ export function AppointmentForm({
         notes: ''
       })
     }
-  }, [open, appointment, initialDate])
+  }, [open, appointment, initialDate, user])
 
   const update = <K extends keyof AppointmentInput>(key: K, value: AppointmentInput[K]) => {
     setForm((current) => ({ ...current, [key]: value }))
@@ -119,6 +130,22 @@ export function AppointmentForm({
       }
     >
       <form id="appointment-form" className="stack-form" onSubmit={submit}>
+        {user.role !== 'doctor' && (
+          <Field label="Docteur concerné" required>
+            <Select
+              value={form.doctorId || ''}
+              onChange={(event) => update('doctorId', event.target.value)}
+              required
+            >
+              <option value="">Sélectionner un docteur…</option>
+              {doctors.map((doctor) => (
+                <option key={doctor.id} value={doctor.id}>
+                  {doctor.displayName}{doctor.role === 'chief_doctor' ? ' · Chef docteur' : ''}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        )}
         <fieldset className="patient-mode">
           <legend>Type de patient</legend>
           <div className="patient-mode__options">

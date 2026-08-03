@@ -48,6 +48,7 @@ export function AppointmentCard({
           </span>
         </div>
         <p>{appointment.reason}</p>
+        <small>Dr. {appointment.doctorName}</small>
         {appointment.phone && <small><Phone size={13} /> {appointment.phone}</small>}
       </div>
       <StatusBadge status={appointment.status} />

@@ -9,6 +9,7 @@ import { Field, Input, Select, Textarea } from '../../components/ui/FormField'
 import { Modal } from '../../components/ui/Modal'
 import { useToast } from '../../components/ui/Toast'
 import { errorMessage, unwrap } from '../../lib/api'
+import { isDoctorRole } from '../../lib/roles'
 
 const emptyPatient: PatientInput = {
   firstName: '',
@@ -178,7 +179,7 @@ export function PatientForm({
           </Field>
         </div>
 
-        {role === 'doctor' && (
+        {isDoctorRole(role) && (
           <div className="form-section form-section--clinical">
             <span className="form-section__title">Informations médicales</span>
             <div className="form-grid form-grid--2">

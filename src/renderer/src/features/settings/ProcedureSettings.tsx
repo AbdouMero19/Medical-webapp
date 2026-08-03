@@ -71,7 +71,7 @@ export function ProcedureSettings() {
   return (
     <>
       <div className="settings-section-heading">
-        <div><h2>Actes et tarifs</h2><p>Catalogue utilisé lors de l’enregistrement des visites.</p></div>
+        <div><h2>Actes et tarifs</h2><p>Catalogue utilisé pour planifier les traitements dentaires.</p></div>
         <Button size="sm" icon={<Plus size={15} />} onClick={() => openModal()}>
           Nouvel acte
         </Button>

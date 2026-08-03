@@ -17,44 +17,47 @@ import {
 } from 'lucide-react'
 import type {
   PatientDetail,
-  Role,
-  Visit
+  SessionUser
 } from '../../../../shared/types'
 import { Button } from '../../components/ui/Button'
 import { EmptyState } from '../../components/ui/EmptyState'
+import { Pagination } from '../../components/ui/Pagination'
 import { StatusBadge } from '../../components/ui/StatusBadge'
 import { useToast } from '../../components/ui/Toast'
 import { errorMessage, unwrap } from '../../lib/api'
+import { isDoctorRole } from '../../lib/roles'
 import {
   formatDate,
   formatDateTime,
   formatMoney
 } from '../../lib/format'
-import { VisitForm } from '../visits/VisitForm'
+import { TreatmentPanel } from '../treatments/TreatmentPanel'
 import { PatientForm } from './PatientForm'
 import { PaymentForm } from './PaymentForm'
 
-type DetailTab = 'overview' | 'visits' | 'payments' | 'appointments'
+type DetailTab = 'overview' | 'treatments' | 'payments' | 'appointments'
+const HISTORY_PAGE_SIZE = 10
 
 export function PatientDetailView({
   patientId,
-  role,
+  user,
   onBack,
   onArchived
 }: {
   patientId: string
-  role: Role
+  user: SessionUser
   onBack: () => void
   onArchived: () => void
 }) {
+  const role = user.role
   const notify = useToast()
   const [patient, setPatient] = useState<PatientDetail | null>(null)
   const [tab, setTab] = useState<DetailTab>('overview')
   const [editOpen, setEditOpen] = useState(false)
-  const [visitOpen, setVisitOpen] = useState(false)
-  const [editingVisit, setEditingVisit] = useState<Visit | null>(null)
   const [paymentOpen, setPaymentOpen] = useState(false)
   const [loading, setLoading] = useState(true)
+  const [paymentPage, setPaymentPage] = useState(1)
+  const [appointmentPage, setAppointmentPage] = useState(1)
 
   const load = useCallback(async () => {
     try {
@@ -71,6 +74,18 @@ export function PatientDetailView({
   useEffect(() => {
     void load()
   }, [load])
+
+  useEffect(() => {
+    if (tab === 'payments') setPaymentPage(1)
+    if (tab === 'appointments') setAppointmentPage(1)
+  }, [tab])
+
+  useEffect(() => {
+    const paymentPages = Math.max(1, Math.ceil((patient?.payments.length || 0) / HISTORY_PAGE_SIZE))
+    const appointmentPages = Math.max(1, Math.ceil((patient?.appointments.length || 0) / HISTORY_PAGE_SIZE))
+    if (paymentPage > paymentPages) setPaymentPage(paymentPages)
+    if (appointmentPage > appointmentPages) setAppointmentPage(appointmentPages)
+  }, [appointmentPage, patient?.appointments.length, patient?.payments.length, paymentPage])
 
   const archive = async () => {
     if (!patient) return
@@ -104,9 +119,17 @@ export function PatientDetailView({
   const displayName = `${patient.firstName} ${patient.lastName}`
   const activeCharges = patient.charges.filter((charge) => !charge.voidedAt)
   const activePayments = patient.payments.filter((payment) => !payment.voidedAt)
+  const visiblePayments = patient.payments.slice(
+    (paymentPage - 1) * HISTORY_PAGE_SIZE,
+    paymentPage * HISTORY_PAGE_SIZE
+  )
+  const visibleAppointments = patient.appointments.slice(
+    (appointmentPage - 1) * HISTORY_PAGE_SIZE,
+    appointmentPage * HISTORY_PAGE_SIZE
+  )
   const tabItems: Array<[DetailTab, string]> = [
     ['overview', 'Aperçu'],
-    ...(role === 'doctor' ? [['visits', `Visites (${patient.visits.length})`] as [DetailTab, string]] : []),
+    ...(isDoctorRole(role) ? [['treatments', `Traitements (${patient.treatments.length})`] as [DetailTab, string]] : []),
     ['payments', 'Paiements'],
     ['appointments', 'Rendez-vous']
   ]
@@ -137,21 +160,18 @@ export function PatientDetailView({
           <Button icon={<WalletCards size={16} />} onClick={() => setPaymentOpen(true)}>
             Encaisser
           </Button>
-          {role === 'doctor' && (
+          {isDoctorRole(role) && (
             <Button
               icon={<Plus size={16} />}
-              onClick={() => {
-                setEditingVisit(null)
-                setVisitOpen(true)
-              }}
+              onClick={() => setTab('treatments')}
             >
-              Nouvelle visite
+              Traitements
             </Button>
           )}
         </div>
       </header>
 
-      {patient.hasMedicalAlert && role === 'doctor' && (
+      {patient.hasMedicalAlert && isDoctorRole(role) && (
         <div className="medical-alert">
           <AlertCircle size={19} />
           <div>
@@ -198,7 +218,7 @@ export function PatientDetailView({
               </div>
             </article>
 
-            {role === 'doctor' && (
+            {isDoctorRole(role) && (
               <article className="panel clinical-panel">
                 <header className="panel__header">
                   <div><h2>Antécédents médicaux</h2><p>Informations utiles avant toute intervention</p></div>
@@ -253,7 +273,7 @@ export function PatientDetailView({
               </strong>
               <span>{patient.nextAppointment ? 'Rendez-vous à venir' : 'Aucun rendez-vous futur'}</span>
             </article>
-            {role === 'doctor' && (
+            {role === 'chief_doctor' && (
               <button className="archive-action" onClick={archive}>
                 <Trash2 size={16} />
                 Archiver ce dossier
@@ -263,85 +283,8 @@ export function PatientDetailView({
         </section>
       )}
 
-      {tab === 'visits' && role === 'doctor' && (
-        <section className="panel visits-panel">
-          <header className="panel__header">
-            <div><h2>Historique clinique</h2><p>Visites, diagnostics et soins réalisés</p></div>
-            <Button
-              size="sm"
-              icon={<Plus size={15} />}
-              onClick={() => {
-                setEditingVisit(null)
-                setVisitOpen(true)
-              }}
-            >
-              Nouvelle visite
-            </Button>
-          </header>
-          {patient.visits.length ? (
-            <div className="visit-timeline">
-              {patient.visits.map((visit) => (
-                <article className="visit-entry" key={visit.id}>
-                  <div className="visit-entry__date">
-                    <strong>{formatDate(visit.visitDate)}</strong>
-                    <span className={`draft-chip ${visit.status === 'completed' ? 'draft-chip--done' : ''}`}>
-                      {visit.status === 'completed' ? 'Terminée' : 'Brouillon'}
-                    </span>
-                  </div>
-                  <div className="visit-entry__content">
-                    <div className="visit-entry__heading">
-                      <div>
-                        <span>Diagnostic</span>
-                        <h3>{visit.diagnosis}</h3>
-                      </div>
-                      <button
-                        className="icon-button"
-                        onClick={() => {
-                          setEditingVisit(visit)
-                          setVisitOpen(true)
-                        }}
-                      >
-                        <Edit3 size={16} />
-                      </button>
-                    </div>
-                    {visit.symptoms && <p><strong>Symptômes :</strong> {visit.symptoms}</p>}
-                    {visit.clinicalNotes && <p>{visit.clinicalNotes}</p>}
-                    {!!visit.teeth.length && (
-                      <div className="tooth-chips">
-                        {visit.teeth.map((tooth) => (
-                          <span key={tooth.id}>
-                            Dent {tooth.toothCode}
-                            {tooth.treatment && ` · ${tooth.treatment}`}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                    {!!visit.procedures.length && (
-                      <div className="visit-procedures">
-                        {visit.procedures.map((procedure) => (
-                          <span key={procedure.id}>
-                            {procedure.description}
-                            <strong>{formatMoney(procedure.quantity * procedure.unitPriceMinor)}</strong>
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                    {visit.followUpDate && (
-                      <small>Contrôle recommandé le {formatDate(visit.followUpDate)}</small>
-                    )}
-                  </div>
-                </article>
-              ))}
-            </div>
-          ) : (
-            <EmptyState
-              icon={<Stethoscope size={25} />}
-              title="Aucune visite enregistrée"
-              description="Créez la première fiche clinique de ce patient."
-              action={<Button size="sm" onClick={() => setVisitOpen(true)}>Créer une visite</Button>}
-            />
-          )}
-        </section>
+      {tab === 'treatments' && isDoctorRole(role) && (
+        <TreatmentPanel patient={patient} user={user} onReload={load} />
       )}
 
       {tab === 'payments' && (
@@ -353,17 +296,30 @@ export function PatientDetailView({
             </header>
             {patient.payments.length ? (
               <div className="ledger-list">
-                {patient.payments.map((payment) => (
+                {visiblePayments.map((payment) => (
                   <div className={`ledger-row ${payment.voidedAt ? 'ledger-row--void' : ''}`} key={payment.id}>
                     <div className="ledger-row__icon"><WalletCards size={17} /></div>
                     <div>
                       <strong>{payment.receiptNumber}</strong>
-                      <span>{formatDate(payment.paidAt)} · {payment.createdByName}</span>
+                      <span>
+                        {formatDate(payment.paidAt)} · Dr. {payment.doctorName} · encaissé par {payment.createdByName}
+                      </span>
                       {payment.note && <small>{payment.note}</small>}
+                      {!!payment.allocations.length && (
+                        <div className="payment-allocation-chips">
+                          {payment.allocations.map((allocation) => (
+                            <span key={allocation.id}>
+                              {allocation.toothCode
+                                ? `Dent ${allocation.toothCode}`
+                                : `Traitement · ${allocation.treatmentTitle || 'Sans titre'}`} · {formatMoney(allocation.amountMinor)}
+                            </span>
+                          ))}
+                        </div>
+                      )}
                       {payment.voidedAt && <small>Annulé : {payment.voidReason}</small>}
                     </div>
                     <strong>{formatMoney(payment.amountMinor)}</strong>
-                    {!payment.voidedAt && role === 'doctor' && (
+                    {!payment.voidedAt && isDoctorRole(role) && (
                       <button className="icon-button" onClick={() => voidPayment(payment.id)}>
                         <Trash2 size={15} />
                       </button>
@@ -378,6 +334,7 @@ export function PatientDetailView({
                 description="Les encaissements en espèces apparaîtront ici."
               />
             )}
+            <Pagination page={paymentPage} pageSize={HISTORY_PAGE_SIZE} totalItems={patient.payments.length} onPageChange={setPaymentPage} />
           </article>
           <aside className="detail-aside">
             <article className="balance-breakdown">
@@ -400,12 +357,12 @@ export function PatientDetailView({
           </header>
           {patient.appointments.length ? (
             <div className="appointment-history">
-              {patient.appointments.map((appointment) => (
+              {visibleAppointments.map((appointment) => (
                 <div key={appointment.id}>
                   <span><CalendarDays size={17} /></span>
                   <div>
                     <strong>{formatDateTime(appointment.startAt)}</strong>
-                    <p>{appointment.reason}</p>
+                    <p>{appointment.reason} · Dr. {appointment.doctorName}</p>
                   </div>
                   <StatusBadge status={appointment.status} />
                 </div>
@@ -418,6 +375,7 @@ export function PatientDetailView({
               description="Ce patient n’a pas encore de rendez-vous enregistré."
             />
           )}
+          <Pagination page={appointmentPage} pageSize={HISTORY_PAGE_SIZE} totalItems={patient.appointments.length} onPageChange={setAppointmentPage} />
         </section>
       )}
 
@@ -433,16 +391,8 @@ export function PatientDetailView({
         onClose={() => setPaymentOpen(false)}
         onSaved={load}
         patient={patient}
+        user={user}
       />
-      {role === 'doctor' && (
-        <VisitForm
-          open={visitOpen}
-          onClose={() => setVisitOpen(false)}
-          onSaved={load}
-          patient={patient}
-          visit={editingVisit}
-        />
-      )}
     </div>
   )
 }

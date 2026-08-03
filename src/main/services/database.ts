@@ -19,6 +19,9 @@ import {
   type Role,
   type SessionUser,
   type SetupInput,
+  type Treatment,
+  type TreatmentInput,
+  type TreatmentProgressInput,
   type UserAccount,
   type Visit,
   type VisitInput,
@@ -151,7 +154,7 @@ export class ClinicDatabase {
         INSERT INTO users (
           id, username, display_name, role, password_hash,
           is_active, created_at, updated_at
-        ) VALUES (?, ?, ?, 'doctor', ?, 1, ?, ?)
+        ) VALUES (?, ?, ?, 'chief_doctor', ?, 1, ?, ?)
       `).run(
         userId,
         normalizeUsername(input.username),
@@ -170,7 +173,7 @@ export class ClinicDatabase {
       id: userId,
       username: normalizeUsername(input.username),
       displayName: cleanText(input.doctorName),
-      role: 'doctor'
+      role: 'chief_doctor'
     }
   }
 
@@ -251,23 +254,29 @@ export class ClinicDatabase {
     this.audit(actorId, 'backup.configure', 'clinic', '1', { folder })
   }
 
-  listPatients(query = '', archived = false): PatientSummary[] {
+  listPatients(query = '', archived = false, actor: SessionUser): PatientSummary[] {
     const term = `%${query.trim()}%`
+    const doctorId = actor.role === 'doctor' ? actor.id : null
     const rows = this.requireDb().prepare(`
       SELECT
         p.*,
         COALESCE((
           SELECT SUM(c.amount_minor) FROM charges c
+          LEFT JOIN visits cv ON cv.id = c.visit_id
+          LEFT JOIN treatments ct ON ct.id = c.treatment_id
           WHERE c.patient_id = p.id AND c.voided_at IS NULL
+            AND (? IS NULL OR COALESCE(ct.doctor_id, cv.doctor_id) = ?)
         ), 0) - COALESCE((
           SELECT SUM(pay.amount_minor) FROM payments pay
           WHERE pay.patient_id = p.id AND pay.voided_at IS NULL
+            AND (? IS NULL OR pay.doctor_id = ?)
         ), 0) AS balance_minor,
         (
           SELECT a.start_at FROM appointments a
           WHERE a.patient_id = p.id
             AND a.start_at >= ?
             AND a.status IN ('scheduled', 'confirmed')
+            AND (? IS NULL OR a.doctor_id = ?)
           ORDER BY a.start_at ASC LIMIT 1
         ) AS next_appointment
       FROM patients p
@@ -283,7 +292,21 @@ export class ClinicDatabase {
         )
       ORDER BY p.last_name COLLATE NOCASE, p.first_name COLLATE NOCASE
       LIMIT 300
-    `).all(nowIso(), term, term, term, term, term, term) as Row[]
+    `).all(
+      doctorId,
+      doctorId,
+      doctorId,
+      doctorId,
+      nowIso(),
+      doctorId,
+      doctorId,
+      term,
+      term,
+      term,
+      term,
+      term,
+      term
+    ) as Row[]
 
     return rows.map(this.mapPatientSummary)
   }
@@ -319,10 +342,10 @@ export class ClinicDatabase {
       cleanText(input.address),
       cleanText(input.occupation),
       cleanText(input.emergencyContact),
-      actor.role === 'doctor' ? cleanText(input.allergies) : '',
-      actor.role === 'doctor' ? cleanText(input.chronicConditions) : '',
-      actor.role === 'doctor' ? cleanText(input.medications) : '',
-      actor.role === 'doctor' ? cleanText(input.medicalNotes) : '',
+      actor.role !== 'assistant' ? cleanText(input.allergies) : '',
+      actor.role !== 'assistant' ? cleanText(input.chronicConditions) : '',
+      actor.role !== 'assistant' ? cleanText(input.medications) : '',
+      actor.role !== 'assistant' ? cleanText(input.medicalNotes) : '',
       actor.id,
       timestamp,
       timestamp
@@ -343,7 +366,7 @@ export class ClinicDatabase {
       ['occupation', cleanText(input.occupation)],
       ['emergency_contact', cleanText(input.emergencyContact)]
     ]
-    const clinicalFields: Array<[string, unknown]> = actor.role === 'doctor'
+    const clinicalFields: Array<[string, unknown]> = actor.role !== 'assistant'
       ? [
           ['allergies', cleanText(input.allergies)],
           ['chronic_conditions', cleanText(input.chronicConditions)],
@@ -386,33 +409,46 @@ export class ClinicDatabase {
 
   getPatient(id: string, actor: SessionUser): PatientDetail {
     const db = this.requireDb()
+    const doctorId = actor.role === 'doctor' ? actor.id : null
     const row = db.prepare(`
       SELECT
         p.*,
         COALESCE((
           SELECT SUM(c.amount_minor) FROM charges c
+          LEFT JOIN visits cv ON cv.id = c.visit_id
+          LEFT JOIN treatments ct ON ct.id = c.treatment_id
           WHERE c.patient_id = p.id AND c.voided_at IS NULL
+            AND (? IS NULL OR COALESCE(ct.doctor_id, cv.doctor_id) = ?)
         ), 0) - COALESCE((
           SELECT SUM(pay.amount_minor) FROM payments pay
           WHERE pay.patient_id = p.id AND pay.voided_at IS NULL
+            AND (? IS NULL OR pay.doctor_id = ?)
         ), 0) AS balance_minor,
         (
           SELECT a.start_at FROM appointments a
           WHERE a.patient_id = p.id
             AND a.start_at >= ?
             AND a.status IN ('scheduled', 'confirmed')
+            AND (? IS NULL OR a.doctor_id = ?)
           ORDER BY a.start_at ASC LIMIT 1
         ) AS next_appointment
       FROM patients p WHERE p.id = ?
-    `).get(nowIso(), id) as Row | undefined
+    `).get(
+      doctorId,
+      doctorId,
+      doctorId,
+      doctorId,
+      nowIso(),
+      doctorId,
+      doctorId,
+      id
+    ) as Row | undefined
     if (!row) throw new Error('Patient introuvable.')
 
-    const appointments = this.listAppointmentsForPatient(id)
-    const payments = this.listPaymentsForPatient(id)
-    const charges = this.listChargesForPatient(id)
-    const visits = actor.role === 'doctor' ? this.listVisitsForPatient(id) : []
-
-    this.audit(actor.id, 'patient.view', 'patient', id, {})
+    const appointments = this.listAppointmentsForPatient(id, actor)
+    const payments = this.listPaymentsForPatient(id, actor)
+    const charges = this.listChargesForPatient(id, actor)
+    const treatments = this.listTreatmentsForPatient(id, actor)
 
     return {
       ...this.mapPatientSummary(row),
@@ -420,38 +456,46 @@ export class ClinicDatabase {
       address: row.address,
       occupation: row.occupation,
       emergencyContact: row.emergency_contact,
-      allergies: actor.role === 'doctor' ? row.allergies : '',
-      chronicConditions: actor.role === 'doctor' ? row.chronic_conditions : '',
-      medications: actor.role === 'doctor' ? row.medications : '',
-      medicalNotes: actor.role === 'doctor' ? row.medical_notes : '',
+      allergies: actor.role !== 'assistant' ? row.allergies : '',
+      chronicConditions: actor.role !== 'assistant' ? row.chronic_conditions : '',
+      medications: actor.role !== 'assistant' ? row.medications : '',
+      medicalNotes: actor.role !== 'assistant' ? row.medical_notes : '',
       appointments,
-      visits,
+      treatments,
       payments,
       charges
     }
   }
 
-  listAppointments(from: string, to: string): Appointment[] {
+  listAppointments(from: string, to: string, actor: SessionUser): Appointment[] {
+    const doctorId = actor.role === 'doctor' ? actor.id : null
     const rows = this.requireDb().prepare(`
       SELECT
         a.*,
         COALESCE(p.first_name || ' ' || p.last_name, a.guest_name) AS patient_name,
         CASE WHEN a.patient_id IS NULL THEN 'Sans dossier' ELSE p.patient_number END AS patient_number,
-        COALESCE(p.phone, a.guest_phone, '') AS phone
+        COALESCE(p.phone, a.guest_phone, '') AS phone,
+        d.display_name AS doctor_name
       FROM appointments a
       LEFT JOIN patients p ON p.id = a.patient_id
+      JOIN users d ON d.id = a.doctor_id
       WHERE a.start_at >= ? AND a.start_at < ?
+        AND (? IS NULL OR a.doctor_id = ?)
       ORDER BY a.start_at ASC
-    `).all(from, to) as Row[]
+    `).all(from, to, doctorId, doctorId) as Row[]
     return rows.map(this.mapAppointment)
   }
 
-  saveAppointment(input: AppointmentInput, actorId: string): string {
+  saveAppointment(input: AppointmentInput, actor: SessionUser): string {
     const db = this.requireDb()
     const id = input.id || randomUUID()
     const existing = input.id
-      ? db.prepare('SELECT id FROM appointments WHERE id = ?').get(input.id)
+      ? db.prepare('SELECT id, doctor_id FROM appointments WHERE id = ?').get(input.id) as Row | undefined
       : null
+    if (existing && actor.role === 'doctor' && existing.doctor_id !== actor.id) {
+      throw new Error('Vous ne pouvez modifier que vos propres rendez-vous.')
+    }
+    const doctorId = this.resolveDoctor(actor, input.doctorId || existing?.doctor_id)
     const duration = Math.max(10, Math.min(480, Number(input.durationMinutes) || 30))
     const patientId = input.patientId || null
     const guestName = patientId ? null : nullableText(input.guestName)
@@ -459,16 +503,17 @@ export class ClinicDatabase {
     if (!patientId && !guestName) {
       throw new Error('Indiquez le nom du patient sans dossier.')
     }
-    this.ensureNoAppointmentConflict(id, input.startAt, duration)
+    this.ensureNoAppointmentConflict(id, doctorId, input.startAt, duration)
 
     if (existing) {
       db.prepare(`
         UPDATE appointments SET
-          patient_id = ?, guest_name = ?, guest_phone = ?,
+          doctor_id = ?, patient_id = ?, guest_name = ?, guest_phone = ?,
           start_at = ?, duration_minutes = ?,
           reason = ?, notes = ?, updated_by = ?, updated_at = ?
         WHERE id = ?
       `).run(
+        doctorId,
         patientId,
         guestName,
         guestPhone,
@@ -476,23 +521,24 @@ export class ClinicDatabase {
         duration,
         cleanText(input.reason),
         cleanText(input.notes),
-        actorId,
+        actor.id,
         nowIso(),
         id
       )
-      this.audit(actorId, 'appointment.update', 'appointment', id, {
+      this.audit(actor.id, 'appointment.update', 'appointment', id, {
         fields: ['patient', 'schedule', 'reason', 'notes']
       })
     } else {
       const timestamp = nowIso()
       db.prepare(`
         INSERT INTO appointments (
-          id, patient_id, guest_name, guest_phone,
+          id, doctor_id, patient_id, guest_name, guest_phone,
           start_at, duration_minutes, reason, notes,
           status, created_by, updated_by, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'scheduled', ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'scheduled', ?, ?, ?, ?)
       `).run(
         id,
+        doctorId,
         patientId,
         guestName,
         guestPhone,
@@ -500,8 +546,8 @@ export class ClinicDatabase {
         duration,
         cleanText(input.reason),
         cleanText(input.notes),
-        actorId,
-        actorId,
+        actor.id,
+        actor.id,
         timestamp,
         timestamp
       )
@@ -509,9 +555,10 @@ export class ClinicDatabase {
         INSERT INTO appointment_status_history (
           id, appointment_id, from_status, to_status, reason, changed_by, changed_at
         ) VALUES (?, ?, NULL, 'scheduled', '', ?, ?)
-      `).run(randomUUID(), id, actorId, timestamp)
-      this.audit(actorId, 'appointment.create', 'appointment', id, {
+      `).run(randomUUID(), id, actor.id, timestamp)
+      this.audit(actor.id, 'appointment.create', 'appointment', id, {
         startAt: input.startAt,
+        doctorId,
         patientType: patientId ? 'registered' : 'without_record'
       })
     }
@@ -522,11 +569,15 @@ export class ClinicDatabase {
     id: string,
     status: AppointmentStatus,
     reason: string,
-    actorId: string
+    actor: SessionUser
   ): void {
     const db = this.requireDb()
-    const row = db.prepare('SELECT status FROM appointments WHERE id = ?').get(id) as Row | undefined
+    const row = db.prepare('SELECT status, doctor_id FROM appointments WHERE id = ?')
+      .get(id) as Row | undefined
     if (!row) throw new Error('Rendez-vous introuvable.')
+    if (actor.role === 'doctor' && row.doctor_id !== actor.id) {
+      throw new Error('Vous ne pouvez modifier que vos propres rendez-vous.')
+    }
     const timestamp = nowIso()
 
     db.transaction(() => {
@@ -537,7 +588,7 @@ export class ClinicDatabase {
       `).run(
         status,
         ['cancelled', 'missed'].includes(status) ? cleanText(reason) : null,
-        actorId,
+        actor.id,
         timestamp,
         id
       )
@@ -545,8 +596,8 @@ export class ClinicDatabase {
         INSERT INTO appointment_status_history (
           id, appointment_id, from_status, to_status, reason, changed_by, changed_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?)
-      `).run(randomUUID(), id, row.status, status, cleanText(reason), actorId, timestamp)
-      this.audit(actorId, 'appointment.status', 'appointment', id, {
+      `).run(randomUUID(), id, row.status, status, cleanText(reason), actor.id, timestamp)
+      this.audit(actor.id, 'appointment.status', 'appointment', id, {
         from: row.status,
         to: status,
         reason: cleanText(reason)
@@ -554,32 +605,417 @@ export class ClinicDatabase {
     })()
   }
 
-  saveVisit(input: VisitInput, actorId: string): string {
+  saveTreatment(input: TreatmentInput, actor: SessionUser): string {
+    const db = this.requireDb()
+    const id = input.id || randomUUID()
+    const existing = input.id
+      ? db.prepare('SELECT id, doctor_id, scope FROM treatments WHERE id = ?').get(input.id) as Row | undefined
+      : null
+    if (input.id && !existing) throw new Error('Traitement introuvable.')
+    if (existing && actor.role === 'doctor' && existing.doctor_id !== actor.id) {
+      throw new Error('Vous ne pouvez modifier que vos propres traitements.')
+    }
+    if (existing && existing.scope !== input.scope) {
+      const hasHistory = db.prepare(`
+        SELECT 1 AS used FROM visits WHERE treatment_id = ?
+        UNION ALL
+        SELECT 1 AS used FROM charges WHERE treatment_id = ?
+        UNION ALL
+        SELECT 1 AS used FROM payment_allocations WHERE treatment_id = ?
+        LIMIT 1
+      `).get(existing.id, existing.id, existing.id)
+      if (hasHistory) {
+        throw new Error('La portée ne peut plus être modifiée après un avancement, une facture ou un paiement.')
+      }
+    }
+    const uniqueTeeth = new Set(input.teeth.map((tooth) => tooth.toothCode))
+    if (uniqueTeeth.size !== input.teeth.length) {
+      throw new Error('Une dent ne peut apparaître qu’une fois dans un traitement.')
+    }
+    if (input.scope === 'all' && !cleanText(input.procedureName)) {
+      throw new Error('Sélectionnez un acte pour le traitement global.')
+    }
+    if (input.scope === 'selected' && !input.teeth.length) {
+      throw new Error('Sélectionnez au moins une dent.')
+    }
+
+    const timestamp = nowIso()
+    const doctorId = existing
+      ? actor.role === 'chief_doctor'
+        ? this.resolveDoctor(actor, input.doctorId || existing.doctor_id)
+        : existing.doctor_id
+      : this.resolveDoctor(actor, input.doctorId)
+    const status = input.status || (existing ? undefined : 'planned')
+
+    db.transaction(() => {
+      if (existing) {
+        db.prepare(`
+          UPDATE treatments SET
+            doctor_id = ?, title = ?, diagnosis = ?, description = ?, scope = ?,
+            procedure_id = ?, procedure_name = ?, planned_price_minor = ?,
+            status = COALESCE(?, status), started_at = ?, updated_at = ?
+          WHERE id = ?
+        `).run(
+          doctorId,
+          cleanText(input.title),
+          cleanText(input.diagnosis),
+          cleanText(input.description),
+          input.scope,
+          input.scope === 'all' ? input.procedureId || null : null,
+          input.scope === 'all' ? cleanText(input.procedureName) : '',
+          input.scope === 'all' ? Math.max(0, Math.round(input.plannedPriceMinor || 0)) : 0,
+          status || null,
+          input.startedAt,
+          timestamp,
+          id
+        )
+      } else {
+        db.prepare(`
+          INSERT INTO treatments (
+            id, patient_id, doctor_id, title, diagnosis, description, scope,
+            procedure_id, procedure_name, planned_price_minor,
+            status, started_at, completed_at, created_by, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)
+        `).run(
+          id,
+          input.patientId,
+          doctorId,
+          cleanText(input.title),
+          cleanText(input.diagnosis),
+          cleanText(input.description),
+          input.scope,
+          input.scope === 'all' ? input.procedureId || null : null,
+          input.scope === 'all' ? cleanText(input.procedureName) : '',
+          input.scope === 'all' ? Math.max(0, Math.round(input.plannedPriceMinor || 0)) : 0,
+          status || 'planned',
+          input.startedAt,
+          actor.id,
+          timestamp,
+          timestamp
+        )
+      }
+
+      const currentTeeth = db.prepare(`
+        SELECT id, tooth_code FROM treatment_teeth WHERE treatment_id = ?
+      `).all(id) as Row[]
+      const currentByCode = new Map(currentTeeth.map((tooth) => [tooth.tooth_code, tooth]))
+      for (const tooth of input.teeth) {
+        const current = currentByCode.get(tooth.toothCode)
+        if (current) {
+          db.prepare(`
+            UPDATE treatment_teeth SET
+              procedure_id = ?, procedure_name = ?, planned_price_minor = ?,
+              notes = ?, updated_at = ?
+            WHERE id = ?
+          `).run(
+            tooth.procedureId || null,
+            cleanText(tooth.procedureName),
+            Math.max(0, Math.round(tooth.plannedPriceMinor)),
+            cleanText(tooth.notes),
+            timestamp,
+            current.id
+          )
+          currentByCode.delete(tooth.toothCode)
+        } else {
+          db.prepare(`
+            INSERT INTO treatment_teeth (
+              id, treatment_id, tooth_code, procedure_id, procedure_name,
+              planned_price_minor, status, notes, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, 'planned', ?, ?, ?)
+          `).run(
+            randomUUID(),
+            id,
+            tooth.toothCode,
+            tooth.procedureId || null,
+            cleanText(tooth.procedureName),
+            Math.max(0, Math.round(tooth.plannedPriceMinor)),
+            cleanText(tooth.notes),
+            timestamp,
+            timestamp
+          )
+        }
+      }
+
+      for (const removed of currentByCode.values()) {
+        const used = db.prepare(`
+          SELECT 1 AS used FROM visit_teeth WHERE treatment_tooth_id = ?
+          UNION ALL
+          SELECT 1 AS used FROM charges WHERE treatment_tooth_id = ?
+          LIMIT 1
+        `).get(removed.id, removed.id)
+        if (used && input.scope === 'selected') {
+          throw new Error(`La dent ${removed.tooth_code} possède déjà un historique et ne peut pas être retirée.`)
+        }
+        if (!used) db.prepare('DELETE FROM treatment_teeth WHERE id = ?').run(removed.id)
+      }
+
+      this.audit(actor.id, existing ? 'treatment.update' : 'treatment.create', 'treatment', id, {
+        patientId: input.patientId,
+        doctorId,
+        scope: input.scope,
+        procedureName: input.scope === 'all' ? cleanText(input.procedureName) : null,
+        teethCount: input.teeth.length
+      })
+    })()
+    return id
+  }
+
+  addTreatmentProgress(input: TreatmentProgressInput, actor: SessionUser): string {
+    const db = this.requireDb()
+    const treatment = db.prepare(`
+      SELECT * FROM treatments WHERE id = ?
+    `).get(input.treatmentId) as Row | undefined
+    if (!treatment) throw new Error('Traitement introuvable.')
+    if (actor.role === 'doctor' && treatment.doctor_id !== actor.id) {
+      throw new Error('Vous ne pouvez avancer que vos propres traitements.')
+    }
+    if (['completed', 'cancelled'].includes(treatment.status)) {
+      throw new Error('Ce traitement est clôturé. Modifiez son statut avant d’ajouter un avancement.')
+    }
+
+    const progressId = randomUUID()
+    const timestamp = nowIso()
+    let nextAppointmentId: string | null = null
+
+    db.transaction(() => {
+      if (input.nextAppointment) {
+        nextAppointmentId = this.saveAppointment({
+          doctorId: treatment.doctor_id,
+          patientId: treatment.patient_id,
+          startAt: input.nextAppointment.startAt,
+          durationMinutes: input.nextAppointment.durationMinutes,
+          reason: input.nextAppointment.reason,
+          notes: input.nextAppointment.notes || `Suivi du traitement : ${treatment.title}`
+        }, actor)
+      }
+
+      db.prepare(`
+        INSERT INTO visits (
+          id, doctor_id, patient_id, appointment_id, visit_date,
+          symptoms, diagnosis, clinical_notes, follow_up_date,
+          follow_up_appointment_id, treatment_id, treatment_status_after,
+          status, created_by, updated_by, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, 'completed', ?, ?, ?, ?)
+      `).run(
+        progressId,
+        actor.id,
+        treatment.patient_id,
+        input.appointmentId || null,
+        input.progressDate,
+        treatment.diagnosis,
+        cleanText(input.generalNotes),
+        input.nextAppointment?.startAt.slice(0, 10) || null,
+        nextAppointmentId,
+        treatment.id,
+        input.statusAfter,
+        actor.id,
+        actor.id,
+        timestamp,
+        timestamp
+      )
+
+      const treatmentTeeth = db.prepare(`
+        SELECT * FROM treatment_teeth WHERE treatment_id = ?
+      `).all(treatment.id) as Row[]
+      const teethById = new Map(treatmentTeeth.map((tooth) => [tooth.id, tooth]))
+      const teethByCode = new Map(treatmentTeeth.map((tooth) => [tooth.tooth_code, tooth]))
+      const updates = new Map(input.teeth.map((tooth) => [tooth.toothCode, tooth]))
+
+      for (const update of input.teeth) {
+        const tooth = update.treatmentToothId
+          ? teethById.get(update.treatmentToothId)
+          : teethByCode.get(update.toothCode)
+        if (!tooth || tooth.treatment_id !== treatment.id) {
+          throw new Error(`La dent ${update.toothCode} ne fait pas partie de ce traitement.`)
+        }
+        db.prepare(`
+          UPDATE treatment_teeth SET status = ?, updated_at = ? WHERE id = ?
+        `).run(update.statusAfter, timestamp, tooth.id)
+        db.prepare(`
+          INSERT INTO visit_teeth (
+            id, visit_id, tooth_code, treatment_tooth_id,
+            condition, treatment, status_after, notes
+          ) VALUES (?, ?, ?, ?, '', ?, ?, ?)
+        `).run(
+          randomUUID(),
+          progressId,
+          tooth.tooth_code,
+          tooth.id,
+          tooth.procedure_name,
+          update.statusAfter,
+          cleanText(update.notes)
+        )
+      }
+
+      const allTeethCompleted = treatment.scope === 'selected'
+        && treatmentTeeth.length > 0
+        && treatmentTeeth.every((tooth) => {
+          const update = updates.get(tooth.tooth_code)
+          return update ? update.statusAfter === 'completed' : tooth.status === 'completed'
+        })
+      const effectiveStatus = input.statusAfter === 'completed' || allTeethCompleted
+        ? 'completed'
+        : input.statusAfter
+
+      db.prepare(`
+        UPDATE visits SET treatment_status_after = ?, updated_at = ? WHERE id = ?
+      `).run(effectiveStatus, timestamp, progressId)
+
+      if (effectiveStatus === 'completed') {
+        db.prepare(`
+          UPDATE treatment_teeth SET status = 'completed', updated_at = ?
+          WHERE treatment_id = ?
+        `).run(timestamp, treatment.id)
+      }
+
+      if (treatment.scope === 'all') {
+        const existingCharges = db.prepare(`
+          SELECT COALESCE(SUM(amount_minor), 0) AS total FROM charges
+          WHERE treatment_id = ? AND voided_at IS NULL
+        `).get(treatment.id) as Row
+        const amountToCharge = Math.max(
+          0,
+          Number(treatment.planned_price_minor) - Number(existingCharges.total || 0)
+        )
+        if (
+          effectiveStatus === 'completed'
+          && amountToCharge > 0
+        ) {
+          db.prepare(`
+            INSERT INTO charges (
+              id, patient_id, visit_id, treatment_id, treatment_tooth_id,
+              tooth_code, description, amount_minor, created_by, created_at
+            ) VALUES (?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?)
+          `).run(
+            randomUUID(),
+            treatment.patient_id,
+            progressId,
+            treatment.id,
+            treatment.procedure_name || treatment.title,
+            amountToCharge,
+            actor.id,
+            timestamp
+          )
+        }
+      } else {
+        const teethToCharge = effectiveStatus === 'completed'
+          ? treatmentTeeth
+          : treatmentTeeth.filter((tooth) => updates.get(tooth.tooth_code)?.statusAfter === 'completed')
+        for (const tooth of teethToCharge) {
+          if (Number(tooth.planned_price_minor) <= 0) continue
+          const charged = db.prepare(`
+            SELECT id FROM charges
+            WHERE treatment_tooth_id = ? AND voided_at IS NULL LIMIT 1
+          `).get(tooth.id)
+          if (!charged) {
+            db.prepare(`
+              INSERT INTO charges (
+                id, patient_id, visit_id, treatment_id, treatment_tooth_id,
+                tooth_code, description, amount_minor, created_by, created_at
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            `).run(
+              randomUUID(),
+              treatment.patient_id,
+              progressId,
+              treatment.id,
+              tooth.id,
+              tooth.tooth_code,
+              `${tooth.procedure_name} · Dent ${tooth.tooth_code}`,
+              tooth.planned_price_minor,
+              actor.id,
+              timestamp
+            )
+          }
+        }
+      }
+
+      db.prepare(`
+        UPDATE treatments SET
+          status = ?, completed_at = ?, updated_at = ?
+        WHERE id = ?
+      `).run(
+        effectiveStatus,
+        effectiveStatus === 'completed' ? timestamp : null,
+        timestamp,
+        treatment.id
+      )
+
+      if (input.appointmentId) {
+        const appointment = db.prepare('SELECT status FROM appointments WHERE id = ?')
+          .get(input.appointmentId) as Row | undefined
+        if (appointment && appointment.status !== 'completed') {
+          db.prepare(`
+            UPDATE appointments SET status = 'completed', updated_by = ?, updated_at = ?
+            WHERE id = ?
+          `).run(actor.id, timestamp, input.appointmentId)
+          db.prepare(`
+            INSERT INTO appointment_status_history (
+              id, appointment_id, from_status, to_status, reason, changed_by, changed_at
+            ) VALUES (?, ?, ?, 'completed', 'Avancement du traitement enregistré', ?, ?)
+          `).run(randomUUID(), input.appointmentId, appointment.status, actor.id, timestamp)
+        }
+      }
+
+      this.audit(actor.id, 'treatment.progress', 'treatment', treatment.id, {
+        progressId,
+        statusAfter: effectiveStatus,
+        teethCount: input.teeth.length,
+        nextAppointmentId
+      })
+      if (effectiveStatus === 'completed') {
+        this.audit(actor.id, 'treatment.complete', 'treatment', treatment.id, { progressId })
+      }
+    })()
+
+    return progressId
+  }
+
+  saveVisit(input: VisitInput, actor: SessionUser): string {
     const db = this.requireDb()
     const id = input.id || randomUUID()
     const timestamp = nowIso()
 
     db.transaction(() => {
       const exists = input.id
-        ? db.prepare('SELECT id FROM visits WHERE id = ?').get(input.id)
+        ? db.prepare('SELECT id, doctor_id, follow_up_appointment_id FROM visits WHERE id = ?')
+          .get(input.id) as Row | undefined
         : null
+      if (exists && actor.role === 'doctor' && exists.doctor_id !== actor.id) {
+        throw new Error('Vous ne pouvez modifier que vos propres visites.')
+      }
+      const doctorId = exists?.doctor_id || actor.id
+      let followUpAppointmentId = exists?.follow_up_appointment_id || null
+
+      if (input.followUpAppointment) {
+        followUpAppointmentId = this.saveAppointment({
+          id: followUpAppointmentId || undefined,
+          doctorId,
+          patientId: input.patientId,
+          startAt: input.followUpAppointment.startAt,
+          durationMinutes: input.followUpAppointment.durationMinutes,
+          reason: input.followUpAppointment.reason,
+          notes: input.followUpAppointment.notes || ''
+        }, actor)
+      }
 
       if (exists) {
         db.prepare(`
           UPDATE visits SET
-            appointment_id = ?, visit_date = ?, symptoms = ?, diagnosis = ?,
-            clinical_notes = ?, follow_up_date = ?, status = ?,
+            doctor_id = ?, appointment_id = ?, visit_date = ?, symptoms = ?, diagnosis = ?,
+            clinical_notes = ?, follow_up_date = ?, follow_up_appointment_id = ?, status = ?,
             updated_by = ?, updated_at = ?
           WHERE id = ?
         `).run(
+          doctorId,
           input.appointmentId || null,
           input.visitDate,
           cleanText(input.symptoms),
           cleanText(input.diagnosis),
           cleanText(input.clinicalNotes),
           nullableText(input.followUpDate),
+          followUpAppointmentId,
           input.status,
-          actorId,
+          actor.id,
           timestamp,
           id
         )
@@ -589,16 +1025,18 @@ export class ClinicDatabase {
           UPDATE charges SET
             voided_at = ?, voided_by = ?, void_reason = 'Recalcul de la visite'
           WHERE visit_id = ? AND voided_at IS NULL
-        `).run(timestamp, actorId, id)
+        `).run(timestamp, actor.id, id)
       } else {
         db.prepare(`
           INSERT INTO visits (
-            id, patient_id, appointment_id, visit_date, symptoms, diagnosis,
-            clinical_notes, follow_up_date, status, created_by, updated_by,
+            id, doctor_id, patient_id, appointment_id, visit_date, symptoms, diagnosis,
+            clinical_notes, follow_up_date, follow_up_appointment_id,
+            status, created_by, updated_by,
             created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `).run(
           id,
+          doctorId,
           input.patientId,
           input.appointmentId || null,
           input.visitDate,
@@ -606,9 +1044,10 @@ export class ClinicDatabase {
           cleanText(input.diagnosis),
           cleanText(input.clinicalNotes),
           nullableText(input.followUpDate),
+          followUpAppointmentId,
           input.status,
-          actorId,
-          actorId,
+          actor.id,
+          actor.id,
           timestamp,
           timestamp
         )
@@ -660,7 +1099,7 @@ export class ClinicDatabase {
             id,
             `${cleanText(procedure.description)} × ${quantity}`,
             unitPrice * quantity,
-            actorId,
+            actor.id,
             timestamp
           )
         }
@@ -674,20 +1113,22 @@ export class ClinicDatabase {
             UPDATE appointments
             SET status = 'completed', updated_by = ?, updated_at = ?
             WHERE id = ?
-          `).run(actorId, timestamp, input.appointmentId)
+          `).run(actor.id, timestamp, input.appointmentId)
           db.prepare(`
             INSERT INTO appointment_status_history (
               id, appointment_id, from_status, to_status, reason, changed_by, changed_at
             ) VALUES (?, ?, ?, 'completed', 'Visite enregistrée', ?, ?)
-          `).run(randomUUID(), input.appointmentId, current.status, actorId, timestamp)
+          `).run(randomUUID(), input.appointmentId, current.status, actor.id, timestamp)
         }
       }
 
-      this.audit(actorId, exists ? 'visit.update' : 'visit.create', 'visit', id, {
+      this.audit(actor.id, exists ? 'visit.update' : 'visit.create', 'visit', id, {
         patientId: input.patientId,
+        doctorId,
         status: input.status,
         teethCount: input.teeth.length,
-        proceduresCount: input.procedures.length
+        proceduresCount: input.procedures.length,
+        followUpAppointmentId
       })
     })()
 
@@ -696,14 +1137,118 @@ export class ClinicDatabase {
 
   recordPayment(
     patientId: string,
+    requestedDoctorId: string | undefined,
     amountMinor: number,
     paidAt: string,
     note: string,
-    actorId: string
+    allocations: Array<{ treatmentId: string; toothCode?: string | null; amountMinor: number }>,
+    actor: SessionUser
   ): { id: string; receiptNumber: string } {
     const db = this.requireDb()
+    const doctorId = this.resolveDoctor(actor, requestedDoctorId)
     const amount = Math.round(amountMinor)
     if (amount <= 0) throw new Error('Le montant doit être supérieur à zéro.')
+    const doctorFinancials = db.prepare(`
+      SELECT
+        COALESCE((
+          SELECT SUM(c.amount_minor)
+          FROM charges c
+          LEFT JOIN treatments t ON t.id = c.treatment_id
+          LEFT JOIN visits v ON v.id = c.visit_id
+          WHERE c.patient_id = ? AND c.voided_at IS NULL
+            AND COALESCE(t.doctor_id, v.doctor_id) = ?
+        ), 0) AS charged,
+        COALESCE((
+          SELECT SUM(p.amount_minor)
+          FROM payments p
+          WHERE p.patient_id = ? AND p.doctor_id = ? AND p.voided_at IS NULL
+        ), 0) AS paid
+    `).get(patientId, doctorId, patientId, doctorId) as Row
+    const doctorBalance = Math.max(
+      0,
+      Number(doctorFinancials.charged) - Number(doctorFinancials.paid)
+    )
+    if (amount > doctorBalance) {
+      throw new Error('Le paiement ne peut pas dépasser le montant facturé restant pour ce docteur.')
+    }
+    if (allocations.length) {
+      const allocationTotal = allocations.reduce(
+        (sum, allocation) => sum + Math.round(allocation.amountMinor),
+        0
+      )
+      if (allocationTotal !== amount) {
+        throw new Error('Le total réparti doit correspondre au montant reçu.')
+      }
+      const uniqueTargets = new Set(
+        allocations.map((allocation) => `${allocation.treatmentId}:${allocation.toothCode || 'treatment'}`)
+      )
+      if (uniqueTargets.size !== allocations.length) {
+        throw new Error('Une même cible ne peut recevoir qu’une seule allocation par paiement.')
+      }
+      const allocatedByTreatment = new Map<string, number>()
+      for (const allocation of allocations) {
+        allocatedByTreatment.set(
+          allocation.treatmentId,
+          (allocatedByTreatment.get(allocation.treatmentId) || 0) + Math.round(allocation.amountMinor)
+        )
+        const target = allocation.toothCode
+          ? db.prepare(`
+              SELECT
+                tt.id,
+                COALESCE((
+                  SELECT SUM(c.amount_minor) FROM charges c
+                  WHERE c.treatment_tooth_id = tt.id AND c.voided_at IS NULL
+                ), 0) AS charged,
+                COALESCE((
+                  SELECT SUM(pa.amount_minor)
+                  FROM payment_allocations pa
+                  JOIN payments p ON p.id = pa.payment_id
+                  WHERE pa.treatment_id = tt.treatment_id
+                    AND pa.tooth_code = tt.tooth_code
+                    AND p.voided_at IS NULL
+                ), 0) AS paid
+              FROM treatment_teeth tt
+              JOIN treatments t ON t.id = tt.treatment_id
+              WHERE tt.treatment_id = ? AND tt.tooth_code = ?
+                AND t.patient_id = ? AND t.doctor_id = ?
+            `).get(allocation.treatmentId, allocation.toothCode, patientId, doctorId) as Row | undefined
+          : db.prepare(`
+              SELECT id FROM treatments
+              WHERE id = ? AND patient_id = ? AND doctor_id = ?
+            `).get(allocation.treatmentId, patientId, doctorId) as Row | undefined
+        if (!target) {
+          throw new Error(allocation.toothCode
+            ? `La dent ${allocation.toothCode} ne correspond pas au traitement sélectionné.`
+            : 'Le traitement sélectionné ne correspond pas au patient et au docteur.')
+        }
+        if (
+          allocation.toothCode
+          && Math.round(allocation.amountMinor) > Number(target.charged) - Number(target.paid)
+        ) {
+          throw new Error(`Le paiement de la dent ${allocation.toothCode} dépasse son reste facturé.`)
+        }
+      }
+      for (const [treatmentId, allocatedAmount] of allocatedByTreatment) {
+        const financials = db.prepare(`
+          SELECT
+            COALESCE((
+              SELECT SUM(c.amount_minor) FROM charges c
+              WHERE c.treatment_id = t.id AND c.voided_at IS NULL
+            ), 0) AS charged,
+            COALESCE((
+              SELECT SUM(pa.amount_minor)
+              FROM payment_allocations pa
+              JOIN payments p ON p.id = pa.payment_id
+              WHERE pa.treatment_id = t.id AND p.voided_at IS NULL
+            ), 0) AS paid
+          FROM treatments t
+          WHERE t.id = ? AND t.patient_id = ? AND t.doctor_id = ?
+        `).get(treatmentId, patientId, doctorId) as Row | undefined
+        if (!financials || allocatedAmount > Number(financials.charged) - Number(financials.paid)) {
+          throw new Error('Le paiement dépasse le reste facturé du traitement sélectionné.')
+        }
+      }
+    }
 
     const year = new Date(paidAt).getFullYear() || new Date().getFullYear()
     const count = db.prepare(`
@@ -713,37 +1258,62 @@ export class ClinicDatabase {
     const receiptNumber = `REC-${year}-${String(Number(count.count) + 1).padStart(5, '0')}`
     const id = randomUUID()
 
-    db.prepare(`
-      INSERT INTO payments (
-        id, patient_id, amount_minor, paid_at, note, receipt_number,
-        created_by, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      id,
-      patientId,
-      amount,
-      paidAt,
-      cleanText(note),
-      receiptNumber,
-      actorId,
-      nowIso()
-    )
-    this.audit(actorId, 'payment.create', 'payment', id, {
-      patientId,
-      amountMinor: amount,
-      receiptNumber
-    })
+    db.transaction(() => {
+      db.prepare(`
+        INSERT INTO payments (
+          id, doctor_id, patient_id, amount_minor, paid_at, note, receipt_number,
+          created_by, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        id,
+        doctorId,
+        patientId,
+        amount,
+        paidAt,
+        cleanText(note),
+        receiptNumber,
+        actor.id,
+        nowIso()
+      )
+      const insertAllocation = db.prepare(`
+        INSERT INTO payment_allocations (
+          id, payment_id, treatment_id, tooth_code, amount_minor
+        ) VALUES (?, ?, ?, ?, ?)
+      `)
+      for (const allocation of allocations) {
+        insertAllocation.run(
+          randomUUID(),
+          id,
+          allocation.treatmentId,
+          allocation.toothCode || null,
+          Math.round(allocation.amountMinor)
+        )
+      }
+      this.audit(actor.id, 'payment.create', 'payment', id, {
+        patientId,
+        doctorId,
+        amountMinor: amount,
+        receiptNumber,
+        allocatedTargets: allocations.map((allocation) => allocation.toothCode || 'treatment')
+      })
+    })()
     return { id, receiptNumber }
   }
 
-  voidPayment(id: string, reason: string, actorId: string): void {
+  voidPayment(id: string, reason: string, actor: SessionUser): void {
     if (!cleanText(reason)) throw new Error('Le motif d’annulation est obligatoire.')
-    const result = this.requireDb().prepare(`
+    const db = this.requireDb()
+    const payment = db.prepare('SELECT doctor_id FROM payments WHERE id = ?').get(id) as Row | undefined
+    if (!payment) throw new Error('Paiement introuvable.')
+    if (actor.role === 'doctor' && payment.doctor_id !== actor.id) {
+      throw new Error('Vous ne pouvez annuler que vos propres paiements.')
+    }
+    const result = db.prepare(`
       UPDATE payments SET voided_at = ?, voided_by = ?, void_reason = ?
       WHERE id = ? AND voided_at IS NULL
-    `).run(nowIso(), actorId, cleanText(reason), id)
+    `).run(nowIso(), actor.id, cleanText(reason), id)
     if (!result.changes) throw new Error('Paiement introuvable ou déjà annulé.')
-    this.audit(actorId, 'payment.void', 'payment', id, { reason: cleanText(reason) })
+    this.audit(actor.id, 'payment.void', 'payment', id, { reason: cleanText(reason) })
   }
 
   listProcedures(includeArchived = false): Procedure[] {
@@ -820,6 +1390,21 @@ export class ClinicDatabase {
     }))
   }
 
+  listDoctors(): Array<{ id: string; username: string; displayName: string; role: Role }> {
+    const rows = this.requireDb().prepare(`
+      SELECT id, username, display_name, role
+      FROM users
+      WHERE is_active = 1 AND role IN ('chief_doctor', 'doctor')
+      ORDER BY CASE role WHEN 'chief_doctor' THEN 0 ELSE 1 END, display_name COLLATE NOCASE
+    `).all() as Row[]
+    return rows.map((row) => ({
+      id: row.id,
+      username: row.username,
+      displayName: row.display_name,
+      role: row.role as Role
+    }))
+  }
+
   listPublicUsers(): Array<{ id: string; username: string; displayName: string; role: Role }> {
     const rows = this.requireDb().prepare(`
       SELECT id, username, display_name, role
@@ -870,21 +1455,35 @@ export class ClinicDatabase {
     this.audit(actorId, isActive ? 'user.enable' : 'user.disable', 'user', id, {})
   }
 
-  dashboard(): DashboardData {
+  dashboard(actor: SessionUser): DashboardData {
     const db = this.requireDb()
+    const doctorId = actor.role === 'doctor' ? actor.id : null
     const today = localDateIso()
     const tomorrowDate = new Date()
     tomorrowDate.setDate(tomorrowDate.getDate() + 1)
-    const appointments = this.listAppointments(`${today}T00:00`, `${localDateIso(tomorrowDate)}T00:00`)
+    const appointments = this.listAppointments(
+      `${today}T00:00`,
+      `${localDateIso(tomorrowDate)}T00:00`,
+      actor
+    )
     const patientCount = db.prepare(`
       SELECT count(*) AS count FROM patients WHERE archived_at IS NULL
     `).get() as Row
     const balance = db.prepare(`
       SELECT
-        COALESCE((SELECT SUM(amount_minor) FROM charges WHERE voided_at IS NULL), 0)
-        - COALESCE((SELECT SUM(amount_minor) FROM payments WHERE voided_at IS NULL), 0)
+        COALESCE((
+          SELECT SUM(c.amount_minor) FROM charges c
+          LEFT JOIN visits v ON v.id = c.visit_id
+          LEFT JOIN treatments t ON t.id = c.treatment_id
+          WHERE c.voided_at IS NULL
+            AND (? IS NULL OR COALESCE(t.doctor_id, v.doctor_id) = ?)
+        ), 0)
+        - COALESCE((
+          SELECT SUM(amount_minor) FROM payments
+          WHERE voided_at IS NULL AND (? IS NULL OR doctor_id = ?)
+        ), 0)
         AS balance
-    `).get() as Row
+    `).get(doctorId, doctorId, doctorId, doctorId) as Row
     const backup = db.prepare(`
       SELECT status, created_at
       FROM backup_history
@@ -920,6 +1519,11 @@ export class ClinicDatabase {
     entityId: string | null,
     details: Record<string, unknown>
   ): void {
+    const tracked = action.startsWith('appointment.')
+      || action.startsWith('treatment.')
+      || action.startsWith('payment.')
+      || ['auth.login', 'auth.logout', 'auth.lock', 'auth.login_failed'].includes(action)
+    if (!tracked) return
     this.requireDb().prepare(`
       INSERT INTO audit_events (
         actor_user_id, action, entity_type, entity_id, details_json, occurred_at
@@ -944,6 +1548,11 @@ export class ClinicDatabase {
       FROM audit_events a
       LEFT JOIN users u ON u.id = a.actor_user_id
       WHERE (
+        a.action LIKE 'appointment.%'
+        OR a.action LIKE 'treatment.%'
+        OR a.action LIKE 'payment.%'
+        OR a.action IN ('auth.login', 'auth.logout', 'auth.lock', 'auth.login_failed')
+      ) AND (
         ? = '%%'
         OR a.action LIKE ?
         OR a.entity_type LIKE ?
@@ -1027,27 +1636,163 @@ export class ClinicDatabase {
     `).run(nowIso())
   }
 
-  private listAppointmentsForPatient(patientId: string): Appointment[] {
+  private listAppointmentsForPatient(patientId: string, actor: SessionUser): Appointment[] {
+    const doctorId = actor.role === 'doctor' ? actor.id : null
     const rows = this.requireDb().prepare(`
       SELECT
         a.*,
         p.first_name || ' ' || p.last_name AS patient_name,
         p.patient_number,
-        p.phone
+        p.phone,
+        d.display_name AS doctor_name
       FROM appointments a
       JOIN patients p ON p.id = a.patient_id
-      WHERE a.patient_id = ?
+      JOIN users d ON d.id = a.doctor_id
+      WHERE a.patient_id = ? AND (? IS NULL OR a.doctor_id = ?)
       ORDER BY a.start_at DESC LIMIT 100
-    `).all(patientId) as Row[]
+    `).all(patientId, doctorId, doctorId) as Row[]
     return rows.map(this.mapAppointment)
   }
 
-  private listVisitsForPatient(patientId: string): Visit[] {
+  private listTreatmentsForPatient(patientId: string, actor: SessionUser): Treatment[] {
     const db = this.requireDb()
+    const doctorId = actor.role === 'doctor' ? actor.id : null
+    const treatments = db.prepare(`
+      SELECT
+        t.*,
+        d.display_name AS doctor_name,
+        (
+          SELECT MAX(v.visit_date) FROM visits v WHERE v.treatment_id = t.id
+        ) AS last_progress_at
+      FROM treatments t
+      JOIN users d ON d.id = t.doctor_id
+      WHERE t.patient_id = ? AND (? IS NULL OR t.doctor_id = ?)
+      ORDER BY
+        t.created_at DESC,
+        t.rowid DESC
+    `).all(patientId, doctorId, doctorId) as Row[]
+
+    const toothStatement = db.prepare(`
+      SELECT
+        tt.*,
+        COALESCE((
+          SELECT SUM(c.amount_minor) FROM charges c
+          WHERE c.treatment_tooth_id = tt.id AND c.voided_at IS NULL
+        ), 0) AS charged_minor,
+        COALESCE((
+          SELECT SUM(pa.amount_minor)
+          FROM payment_allocations pa
+          JOIN payments p ON p.id = pa.payment_id
+          WHERE pa.treatment_id = tt.treatment_id
+            AND pa.tooth_code = tt.tooth_code
+            AND p.voided_at IS NULL
+        ), 0) AS paid_minor
+      FROM treatment_teeth tt
+      WHERE tt.treatment_id = ?
+      ORDER BY CAST(tt.tooth_code AS INTEGER)
+    `)
+    const progressStatement = db.prepare(`
+      SELECT v.*, d.display_name AS doctor_name
+      FROM visits v
+      JOIN users d ON d.id = v.doctor_id
+      WHERE v.treatment_id = ?
+      ORDER BY v.visit_date DESC, v.created_at DESC
+    `)
+    const progressTeethStatement = db.prepare(`
+      SELECT * FROM visit_teeth WHERE visit_id = ? ORDER BY tooth_code
+    `)
+    const generalChargeStatement = db.prepare(`
+      SELECT COALESCE(SUM(amount_minor), 0) AS total
+      FROM charges
+      WHERE treatment_id = ? AND treatment_tooth_id IS NULL AND voided_at IS NULL
+    `)
+    const treatmentPaymentStatement = db.prepare(`
+      SELECT COALESCE(SUM(pa.amount_minor), 0) AS total
+      FROM payment_allocations pa
+      JOIN payments p ON p.id = pa.payment_id
+      WHERE pa.treatment_id = ? AND p.voided_at IS NULL
+    `)
+
+    return treatments.map((treatment): Treatment => {
+      const toothRows = toothStatement.all(treatment.id) as Row[]
+      const teeth = toothRows.map((tooth) => ({
+        id: tooth.id,
+        toothCode: tooth.tooth_code,
+        procedureId: tooth.procedure_id || null,
+        procedureName: actor.role === 'assistant' ? '' : tooth.procedure_name,
+        plannedPriceMinor: Number(tooth.planned_price_minor),
+        status: tooth.status,
+        notes: actor.role === 'assistant' ? '' : tooth.notes,
+        chargedMinor: Number(tooth.charged_minor),
+        paidMinor: Number(tooth.paid_minor),
+        balanceMinor: Math.max(0, Number(tooth.charged_minor) - Number(tooth.paid_minor))
+      }))
+      const progressRows = actor.role === 'assistant'
+        ? []
+        : progressStatement.all(treatment.id) as Row[]
+      const progress = progressRows.map((entry) => ({
+        id: entry.id,
+        appointmentId: entry.appointment_id || null,
+        progressDate: entry.visit_date,
+        generalNotes: entry.clinical_notes,
+        statusAfter: entry.treatment_status_after || treatment.status,
+        doctorId: entry.doctor_id,
+        doctorName: entry.doctor_name,
+        teeth: (progressTeethStatement.all(entry.id) as Row[]).map((tooth) => ({
+          id: tooth.id,
+          treatmentToothId: tooth.treatment_tooth_id || null,
+          toothCode: tooth.tooth_code,
+          notes: tooth.notes,
+          statusAfter: tooth.status_after || 'in_progress'
+        })),
+        createdAt: entry.created_at
+      }))
+      const estimatedTotal = treatment.scope === 'all'
+        ? Number(treatment.planned_price_minor || 0)
+        : teeth.reduce((sum, tooth) => sum + tooth.plannedPriceMinor, 0)
+      const toothCharges = teeth.reduce((sum, tooth) => sum + tooth.chargedMinor, 0)
+      const generalCharges = generalChargeStatement.get(treatment.id) as Row
+      const treatmentPayments = treatmentPaymentStatement.get(treatment.id) as Row
+      const chargedMinor = toothCharges + Number(generalCharges.total || 0)
+      const paidMinor = Number(treatmentPayments.total || 0)
+      return {
+        id: treatment.id,
+        patientId: treatment.patient_id,
+        doctorId: treatment.doctor_id,
+        doctorName: treatment.doctor_name,
+        title: treatment.title,
+        diagnosis: actor.role === 'assistant' ? '' : treatment.diagnosis,
+        description: actor.role === 'assistant' ? '' : treatment.description,
+        scope: treatment.scope,
+        procedureId: treatment.procedure_id || null,
+        procedureName: actor.role === 'assistant' ? '' : treatment.procedure_name,
+        plannedPriceMinor: Number(treatment.planned_price_minor || 0),
+        status: treatment.status,
+        startedAt: treatment.started_at,
+        completedAt: treatment.completed_at || null,
+        lastProgressAt: treatment.last_progress_at || null,
+        estimatedTotalMinor: estimatedTotal,
+        chargedMinor,
+        paidMinor,
+        balanceMinor: Math.max(0, chargedMinor - paidMinor),
+        teeth,
+        progress,
+        createdAt: treatment.created_at,
+        updatedAt: treatment.updated_at
+      }
+    })
+  }
+
+  private listVisitsForPatient(patientId: string, actor: SessionUser): Visit[] {
+    const db = this.requireDb()
+    const doctorId = actor.role === 'doctor' ? actor.id : null
     const rows = db.prepare(`
-      SELECT * FROM visits WHERE patient_id = ?
-      ORDER BY visit_date DESC, created_at DESC
-    `).all(patientId) as Row[]
+      SELECT v.*, d.display_name AS doctor_name
+      FROM visits v
+      JOIN users d ON d.id = v.doctor_id
+      WHERE v.patient_id = ? AND (? IS NULL OR v.doctor_id = ?)
+      ORDER BY v.visit_date DESC, v.created_at DESC
+    `).all(patientId, doctorId, doctorId) as Row[]
 
     const teethStatement = db.prepare(`
       SELECT * FROM visit_teeth WHERE visit_id = ? ORDER BY tooth_code
@@ -1060,6 +1805,8 @@ export class ClinicDatabase {
       const procedures = proceduresStatement.all(row.id) as Row[]
       return {
         id: row.id,
+        doctorId: row.doctor_id,
+        doctorName: row.doctor_name,
         patientId: row.patient_id,
         appointmentId: row.appointment_id,
         visitDate: row.visit_date,
@@ -1067,6 +1814,7 @@ export class ClinicDatabase {
         diagnosis: row.diagnosis,
         clinicalNotes: row.clinical_notes,
         followUpDate: row.follow_up_date,
+        followUpAppointmentId: row.follow_up_appointment_id || null,
         status: row.status,
         teeth: teeth.map((tooth) => ({
           id: tooth.id,
@@ -1088,31 +1836,53 @@ export class ClinicDatabase {
     })
   }
 
-  private listPaymentsForPatient(patientId: string): Payment[] {
+  private listPaymentsForPatient(patientId: string, actor: SessionUser): Payment[] {
+    const doctorId = actor.role === 'doctor' ? actor.id : null
     const rows = this.requireDb().prepare(`
-      SELECT p.*, u.display_name AS created_by_name
+      SELECT p.*, creator.display_name AS created_by_name, doctor.display_name AS doctor_name
       FROM payments p
-      LEFT JOIN users u ON u.id = p.created_by
-      WHERE p.patient_id = ?
+      LEFT JOIN users creator ON creator.id = p.created_by
+      JOIN users doctor ON doctor.id = p.doctor_id
+      WHERE p.patient_id = ? AND (? IS NULL OR p.doctor_id = ?)
       ORDER BY p.paid_at DESC, p.created_at DESC
-    `).all(patientId) as Row[]
+    `).all(patientId, doctorId, doctorId) as Row[]
+    const allocationStatement = this.requireDb().prepare(`
+      SELECT pa.*, t.title AS treatment_title
+      FROM payment_allocations pa
+      LEFT JOIN treatments t ON t.id = pa.treatment_id
+      WHERE pa.payment_id = ?
+      ORDER BY pa.tooth_code
+    `)
     return rows.map((row) => ({
       id: row.id,
+      doctorId: row.doctor_id,
+      doctorName: row.doctor_name,
       amountMinor: row.amount_minor,
       paidAt: row.paid_at,
       note: row.note,
       receiptNumber: row.receipt_number,
       voidedAt: row.voided_at,
       voidReason: row.void_reason,
-      createdByName: row.created_by_name || '—'
+      createdByName: row.created_by_name || '—',
+      allocations: (allocationStatement.all(row.id) as Row[]).map((allocation) => ({
+        id: allocation.id,
+        treatmentId: allocation.treatment_id || null,
+        treatmentTitle: allocation.treatment_title || null,
+        toothCode: allocation.tooth_code || null,
+        amountMinor: Number(allocation.amount_minor)
+      }))
     }))
   }
 
-  private listChargesForPatient(patientId: string): Charge[] {
+  private listChargesForPatient(patientId: string, actor: SessionUser): Charge[] {
+    const doctorId = actor.role === 'doctor' ? actor.id : null
     const rows = this.requireDb().prepare(`
-      SELECT * FROM charges WHERE patient_id = ?
-      ORDER BY created_at DESC
-    `).all(patientId) as Row[]
+      SELECT c.* FROM charges c
+      LEFT JOIN visits v ON v.id = c.visit_id
+      LEFT JOIN treatments t ON t.id = c.treatment_id
+      WHERE c.patient_id = ? AND (? IS NULL OR COALESCE(t.doctor_id, v.doctor_id) = ?)
+      ORDER BY c.created_at DESC
+    `).all(patientId, doctorId, doctorId) as Row[]
     return rows.map((row) => ({
       id: row.id,
       visitId: row.visit_id,
@@ -1123,15 +1893,34 @@ export class ClinicDatabase {
     }))
   }
 
-  private ensureNoAppointmentConflict(id: string, startAt: string, durationMinutes: number): void {
+  private resolveDoctor(actor: SessionUser, requestedDoctorId?: string): string {
+    const doctorId = actor.role === 'doctor'
+      ? actor.id
+      : requestedDoctorId || (actor.role === 'chief_doctor' ? actor.id : '')
+    if (!doctorId) throw new Error('Sélectionnez le docteur concerné.')
+    const doctor = this.requireDb().prepare(`
+      SELECT id FROM users
+      WHERE id = ? AND is_active = 1 AND role IN ('chief_doctor', 'doctor')
+    `).get(doctorId)
+    if (!doctor) throw new Error('Le docteur sélectionné est introuvable ou désactivé.')
+    return doctorId
+  }
+
+  private ensureNoAppointmentConflict(
+    id: string,
+    doctorId: string,
+    startAt: string,
+    durationMinutes: number
+  ): void {
     const date = startAt.slice(0, 10)
     const rows = this.requireDb().prepare(`
       SELECT id, start_at, duration_minutes
       FROM appointments
       WHERE id <> ?
+        AND doctor_id = ?
         AND substr(start_at, 1, 10) = ?
         AND status NOT IN ('cancelled', 'missed', 'completed')
-    `).all(id, date) as Row[]
+    `).all(id, doctorId, date) as Row[]
     const start = new Date(startAt).getTime()
     const end = start + durationMinutes * 60_000
     const conflict = rows.some((row) => {
@@ -1158,6 +1947,8 @@ export class ClinicDatabase {
 
   private mapAppointment = (row: Row): Appointment => ({
     id: row.id,
+    doctorId: row.doctor_id,
+    doctorName: row.doctor_name,
     patientId: row.patient_id || null,
     patientName: row.patient_name,
     patientNumber: row.patient_number,
@@ -1222,7 +2013,7 @@ export class ClinicDatabase {
         id TEXT PRIMARY KEY,
         username TEXT NOT NULL UNIQUE COLLATE NOCASE,
         display_name TEXT NOT NULL,
-        role TEXT NOT NULL CHECK (role IN ('doctor', 'assistant')),
+        role TEXT NOT NULL CHECK (role IN ('chief_doctor', 'doctor', 'assistant')),
         password_hash TEXT NOT NULL,
         is_active INTEGER NOT NULL DEFAULT 1,
         last_login_at TEXT,
@@ -1256,6 +2047,7 @@ export class ClinicDatabase {
 
       CREATE TABLE IF NOT EXISTS appointments (
         id TEXT PRIMARY KEY,
+        doctor_id TEXT NOT NULL REFERENCES users(id),
         patient_id TEXT REFERENCES patients(id),
         guest_name TEXT,
         guest_phone TEXT,
@@ -1286,8 +2078,47 @@ export class ClinicDatabase {
         changed_at TEXT NOT NULL
       );
 
+      CREATE TABLE IF NOT EXISTS treatments (
+        id TEXT PRIMARY KEY,
+        patient_id TEXT NOT NULL REFERENCES patients(id),
+        doctor_id TEXT NOT NULL REFERENCES users(id),
+        title TEXT NOT NULL,
+        diagnosis TEXT NOT NULL DEFAULT '',
+        description TEXT NOT NULL DEFAULT '',
+        scope TEXT NOT NULL CHECK (scope IN ('all', 'selected')),
+        procedure_id TEXT REFERENCES procedures(id),
+        procedure_name TEXT NOT NULL DEFAULT '',
+        planned_price_minor INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL CHECK (
+          status IN ('planned', 'in_progress', 'paused', 'monitoring', 'completed', 'cancelled')
+        ),
+        started_at TEXT NOT NULL,
+        completed_at TEXT,
+        created_by TEXT NOT NULL REFERENCES users(id),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_treatments_patient ON treatments(patient_id);
+      CREATE INDEX IF NOT EXISTS idx_treatments_doctor ON treatments(doctor_id);
+
+      CREATE TABLE IF NOT EXISTS treatment_teeth (
+        id TEXT PRIMARY KEY,
+        treatment_id TEXT NOT NULL REFERENCES treatments(id),
+        tooth_code TEXT NOT NULL,
+        procedure_id TEXT REFERENCES procedures(id),
+        procedure_name TEXT NOT NULL,
+        planned_price_minor INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL CHECK (status IN ('planned', 'in_progress', 'completed')),
+        notes TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        UNIQUE(treatment_id, tooth_code)
+      );
+
       CREATE TABLE IF NOT EXISTS visits (
         id TEXT PRIMARY KEY,
+        doctor_id TEXT NOT NULL REFERENCES users(id),
         patient_id TEXT NOT NULL REFERENCES patients(id),
         appointment_id TEXT REFERENCES appointments(id),
         visit_date TEXT NOT NULL,
@@ -1295,6 +2126,9 @@ export class ClinicDatabase {
         diagnosis TEXT NOT NULL DEFAULT '',
         clinical_notes TEXT NOT NULL DEFAULT '',
         follow_up_date TEXT,
+        follow_up_appointment_id TEXT REFERENCES appointments(id),
+        treatment_id TEXT REFERENCES treatments(id),
+        treatment_status_after TEXT,
         status TEXT NOT NULL CHECK (status IN ('draft', 'completed')),
         created_by TEXT NOT NULL REFERENCES users(id),
         updated_by TEXT NOT NULL REFERENCES users(id),
@@ -1308,8 +2142,10 @@ export class ClinicDatabase {
         id TEXT PRIMARY KEY,
         visit_id TEXT NOT NULL REFERENCES visits(id) ON DELETE CASCADE,
         tooth_code TEXT NOT NULL,
+        treatment_tooth_id TEXT REFERENCES treatment_teeth(id),
         condition TEXT NOT NULL DEFAULT '',
         treatment TEXT NOT NULL DEFAULT '',
+        status_after TEXT,
         notes TEXT NOT NULL DEFAULT ''
       );
 
@@ -1336,6 +2172,9 @@ export class ClinicDatabase {
         id TEXT PRIMARY KEY,
         patient_id TEXT NOT NULL REFERENCES patients(id),
         visit_id TEXT REFERENCES visits(id),
+        treatment_id TEXT REFERENCES treatments(id),
+        treatment_tooth_id TEXT REFERENCES treatment_teeth(id),
+        tooth_code TEXT,
         description TEXT NOT NULL,
         amount_minor INTEGER NOT NULL,
         created_by TEXT NOT NULL REFERENCES users(id),
@@ -1347,6 +2186,7 @@ export class ClinicDatabase {
 
       CREATE TABLE IF NOT EXISTS payments (
         id TEXT PRIMARY KEY,
+        doctor_id TEXT NOT NULL REFERENCES users(id),
         patient_id TEXT NOT NULL REFERENCES patients(id),
         amount_minor INTEGER NOT NULL,
         paid_at TEXT NOT NULL,
@@ -1358,6 +2198,17 @@ export class ClinicDatabase {
         voided_by TEXT REFERENCES users(id),
         void_reason TEXT
       );
+
+      CREATE TABLE IF NOT EXISTS payment_allocations (
+        id TEXT PRIMARY KEY,
+        payment_id TEXT NOT NULL REFERENCES payments(id) ON DELETE CASCADE,
+        treatment_id TEXT REFERENCES treatments(id),
+        tooth_code TEXT,
+        amount_minor INTEGER NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_payment_allocations_treatment
+      ON payment_allocations(treatment_id, tooth_code);
 
       CREATE TABLE IF NOT EXISTS audit_events (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1384,14 +2235,105 @@ export class ClinicDatabase {
       );
     `)
 
-    const appointmentColumns = db.pragma('table_info(appointments)') as Row[]
-    if (!appointmentColumns.some((column) => column.name === 'guest_name')) {
+    const usersTable = db.prepare(`
+      SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'
+    `).get() as Row | undefined
+    if (!String(usersTable?.sql || '').includes('chief_doctor')) {
       db.pragma('foreign_keys = OFF')
       try {
         db.transaction(() => {
           db.exec(`
-            CREATE TABLE appointments_v2 (
+            CREATE TABLE users_v4 (
               id TEXT PRIMARY KEY,
+              username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+              display_name TEXT NOT NULL,
+              role TEXT NOT NULL CHECK (role IN ('chief_doctor', 'doctor', 'assistant')),
+              password_hash TEXT NOT NULL,
+              is_active INTEGER NOT NULL DEFAULT 1,
+              last_login_at TEXT,
+              created_at TEXT NOT NULL,
+              updated_at TEXT NOT NULL
+            );
+
+            INSERT INTO users_v4 (
+              id, username, display_name, role, password_hash, is_active,
+              last_login_at, created_at, updated_at
+            )
+            SELECT
+              id, username, display_name,
+              CASE
+                WHEN role = 'doctor' AND id = (
+                  SELECT id FROM users
+                  WHERE role = 'doctor'
+                  ORDER BY created_at ASC, id ASC LIMIT 1
+                ) THEN 'chief_doctor'
+                ELSE role
+              END,
+              password_hash, is_active, last_login_at, created_at, updated_at
+            FROM users;
+
+            DROP TABLE users;
+            ALTER TABLE users_v4 RENAME TO users;
+          `)
+        })()
+      } finally {
+        db.pragma('foreign_keys = ON')
+      }
+    }
+
+    const treatmentColumns = db.pragma('table_info(treatments)') as Row[]
+    if (!treatmentColumns.some((column) => column.name === 'procedure_id')) {
+      db.exec(`ALTER TABLE treatments ADD COLUMN procedure_id TEXT REFERENCES procedures(id)`)
+    }
+    if (!treatmentColumns.some((column) => column.name === 'procedure_name')) {
+      db.exec(`ALTER TABLE treatments ADD COLUMN procedure_name TEXT NOT NULL DEFAULT ''`)
+    }
+    if (!treatmentColumns.some((column) => column.name === 'planned_price_minor')) {
+      db.exec(`ALTER TABLE treatments ADD COLUMN planned_price_minor INTEGER NOT NULL DEFAULT 0`)
+    }
+    db.exec(`
+      UPDATE treatments
+      SET
+        procedure_id = COALESCE(
+          procedure_id,
+          (SELECT tt.procedure_id FROM treatment_teeth tt
+           WHERE tt.treatment_id = treatments.id ORDER BY tt.rowid LIMIT 1)
+        ),
+        procedure_name = CASE
+          WHEN procedure_name = '' THEN COALESCE(
+            (SELECT tt.procedure_name FROM treatment_teeth tt
+             WHERE tt.treatment_id = treatments.id ORDER BY tt.rowid LIMIT 1),
+            title
+          )
+          ELSE procedure_name
+        END,
+        planned_price_minor = CASE
+          WHEN planned_price_minor = 0 THEN COALESCE(
+            (SELECT MAX(tt.planned_price_minor) FROM treatment_teeth tt
+             WHERE tt.treatment_id = treatments.id),
+            0
+          )
+          ELSE planned_price_minor
+        END
+      WHERE scope = 'all'
+    `)
+
+    const appointmentColumns = db.pragma('table_info(appointments)') as Row[]
+    const hasGuestColumns = appointmentColumns.some((column) => column.name === 'guest_name')
+    const hasAppointmentDoctor = appointmentColumns.some((column) => column.name === 'doctor_id')
+    if (!hasGuestColumns || !hasAppointmentDoctor) {
+      const guestNameSource = hasGuestColumns ? 'guest_name' : 'NULL'
+      const guestPhoneSource = hasGuestColumns ? 'guest_phone' : 'NULL'
+      const doctorSource = hasAppointmentDoctor
+        ? 'doctor_id'
+        : `(SELECT id FROM users WHERE role = 'chief_doctor' ORDER BY created_at ASC LIMIT 1)`
+      db.pragma('foreign_keys = OFF')
+      try {
+        db.transaction(() => {
+          db.exec(`
+            CREATE TABLE appointments_v4 (
+              id TEXT PRIMARY KEY,
+              doctor_id TEXT NOT NULL REFERENCES users(id),
               patient_id TEXT REFERENCES patients(id),
               guest_name TEXT,
               guest_phone TEXT,
@@ -1409,21 +2351,23 @@ export class ClinicDatabase {
               updated_at TEXT NOT NULL
             );
 
-            INSERT INTO appointments_v2 (
-              id, patient_id, guest_name, guest_phone, start_at, duration_minutes,
+            INSERT INTO appointments_v4 (
+              id, doctor_id, patient_id, guest_name, guest_phone, start_at, duration_minutes,
               reason, notes, status, cancellation_reason, created_by, updated_by,
               created_at, updated_at
             )
             SELECT
-              id, patient_id, NULL, NULL, start_at, duration_minutes,
+              id, ${doctorSource}, patient_id, ${guestNameSource}, ${guestPhoneSource},
+              start_at, duration_minutes,
               reason, notes, status, cancellation_reason, created_by, updated_by,
               created_at, updated_at
             FROM appointments;
 
             DROP TABLE appointments;
-            ALTER TABLE appointments_v2 RENAME TO appointments;
+            ALTER TABLE appointments_v4 RENAME TO appointments;
             CREATE INDEX idx_appointments_start ON appointments(start_at);
             CREATE INDEX idx_appointments_patient ON appointments(patient_id);
+            CREATE INDEX idx_appointments_doctor ON appointments(doctor_id);
           `)
         })()
       } finally {
@@ -1431,12 +2375,154 @@ export class ClinicDatabase {
       }
     }
 
+    const visitColumns = db.pragma('table_info(visits)') as Row[]
+    if (!visitColumns.some((column) => column.name === 'follow_up_appointment_id')) {
+      db.exec(`
+        ALTER TABLE visits
+        ADD COLUMN follow_up_appointment_id TEXT REFERENCES appointments(id)
+      `)
+    }
+    if (!visitColumns.some((column) => column.name === 'doctor_id')) {
+      db.exec(`ALTER TABLE visits ADD COLUMN doctor_id TEXT REFERENCES users(id)`)
+      db.exec(`
+        UPDATE visits
+        SET doctor_id = COALESCE(
+          (SELECT a.doctor_id FROM appointments a WHERE a.id = visits.appointment_id),
+          (SELECT id FROM users WHERE role = 'chief_doctor' ORDER BY created_at ASC LIMIT 1)
+        )
+      `)
+      db.exec(`CREATE INDEX IF NOT EXISTS idx_visits_doctor ON visits(doctor_id)`)
+    }
+    if (!visitColumns.some((column) => column.name === 'treatment_id')) {
+      db.exec(`ALTER TABLE visits ADD COLUMN treatment_id TEXT REFERENCES treatments(id)`)
+    }
+    if (!visitColumns.some((column) => column.name === 'treatment_status_after')) {
+      db.exec(`ALTER TABLE visits ADD COLUMN treatment_status_after TEXT`)
+    }
+
+    const visitToothColumns = db.pragma('table_info(visit_teeth)') as Row[]
+    if (!visitToothColumns.some((column) => column.name === 'treatment_tooth_id')) {
+      db.exec(`
+        ALTER TABLE visit_teeth
+        ADD COLUMN treatment_tooth_id TEXT REFERENCES treatment_teeth(id)
+      `)
+    }
+    if (!visitToothColumns.some((column) => column.name === 'status_after')) {
+      db.exec(`ALTER TABLE visit_teeth ADD COLUMN status_after TEXT`)
+    }
+
+    const chargeColumns = db.pragma('table_info(charges)') as Row[]
+    if (!chargeColumns.some((column) => column.name === 'treatment_id')) {
+      db.exec(`ALTER TABLE charges ADD COLUMN treatment_id TEXT REFERENCES treatments(id)`)
+    }
+    if (!chargeColumns.some((column) => column.name === 'treatment_tooth_id')) {
+      db.exec(`
+        ALTER TABLE charges
+        ADD COLUMN treatment_tooth_id TEXT REFERENCES treatment_teeth(id)
+      `)
+    }
+    if (!chargeColumns.some((column) => column.name === 'tooth_code')) {
+      db.exec(`ALTER TABLE charges ADD COLUMN tooth_code TEXT`)
+    }
+
+    const paymentColumns = db.pragma('table_info(payments)') as Row[]
+    if (!paymentColumns.some((column) => column.name === 'doctor_id')) {
+      db.exec(`ALTER TABLE payments ADD COLUMN doctor_id TEXT REFERENCES users(id)`)
+      db.exec(`
+        UPDATE payments
+        SET doctor_id = (
+          SELECT id FROM users WHERE role = 'chief_doctor' ORDER BY created_at ASC LIMIT 1
+        )
+      `)
+      db.exec(`CREATE INDEX IF NOT EXISTS idx_payments_doctor ON payments(doctor_id)`)
+    }
+
+    const legacyVisits = db.prepare(`
+      SELECT v.*
+      FROM visits v
+      WHERE v.treatment_id IS NULL
+      ORDER BY v.visit_date ASC, v.created_at ASC
+    `).all() as Row[]
+    if (legacyVisits.length) {
+      db.transaction(() => {
+        for (const visit of legacyVisits) {
+          const treatmentId = randomUUID()
+          const treatmentStatus = visit.status === 'completed' ? 'completed' : 'in_progress'
+          const legacyTeeth = db.prepare(`
+            SELECT * FROM visit_teeth WHERE visit_id = ? ORDER BY tooth_code
+          `).all(visit.id) as Row[]
+          db.prepare(`
+            INSERT INTO treatments (
+              id, patient_id, doctor_id, title, diagnosis, description, scope,
+              status, started_at, completed_at, created_by, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, 'selected', ?, ?, ?, ?, ?, ?)
+          `).run(
+            treatmentId,
+            visit.patient_id,
+            visit.doctor_id,
+            visit.diagnosis || 'Traitement historique',
+            visit.diagnosis || '',
+            visit.clinical_notes || '',
+            treatmentStatus,
+            visit.visit_date,
+            treatmentStatus === 'completed' ? visit.visit_date : null,
+            visit.created_by,
+            visit.created_at,
+            visit.updated_at
+          )
+          db.prepare(`
+            UPDATE visits
+            SET treatment_id = ?, treatment_status_after = ?
+            WHERE id = ?
+          `).run(treatmentId, treatmentStatus, visit.id)
+
+          for (const tooth of legacyTeeth) {
+            const treatmentToothId = randomUUID()
+            const toothStatus = visit.status === 'completed' ? 'completed' : 'in_progress'
+            db.prepare(`
+              INSERT INTO treatment_teeth (
+                id, treatment_id, tooth_code, procedure_id, procedure_name,
+                planned_price_minor, status, notes, created_at, updated_at
+              ) VALUES (?, ?, ?, NULL, ?, 0, ?, ?, ?, ?)
+            `).run(
+              treatmentToothId,
+              treatmentId,
+              tooth.tooth_code,
+              tooth.treatment || 'Soin historique',
+              toothStatus,
+              tooth.notes || tooth.condition || '',
+              visit.created_at,
+              visit.updated_at
+            )
+            db.prepare(`
+              UPDATE visit_teeth
+              SET treatment_tooth_id = ?, status_after = ?
+              WHERE id = ?
+            `).run(treatmentToothId, toothStatus, tooth.id)
+          }
+        }
+        db.exec(`
+          UPDATE charges
+          SET treatment_id = (
+            SELECT v.treatment_id FROM visits v WHERE v.id = charges.visit_id
+          )
+          WHERE treatment_id IS NULL AND visit_id IS NOT NULL
+        `)
+      })()
+    }
+
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_appointments_doctor ON appointments(doctor_id);
+      CREATE INDEX IF NOT EXISTS idx_visits_doctor ON visits(doctor_id);
+      CREATE INDEX IF NOT EXISTS idx_payments_doctor ON payments(doctor_id);
+    `)
+
     const timestamp = nowIso()
     db.prepare(`
       INSERT OR IGNORE INTO clinic_settings (id, updated_at) VALUES (1, ?)
     `).run(timestamp)
     db.prepare(`
-      INSERT OR REPLACE INTO meta (key, value) VALUES ('schema_version', '2')
+      INSERT OR REPLACE INTO meta (key, value) VALUES ('schema_version', '6')
     `).run()
 
     const procedureCount = db.prepare('SELECT count(*) AS count FROM procedures').get() as Row

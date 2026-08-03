@@ -7,6 +7,7 @@ import { Modal } from '../../components/ui/Modal'
 import { useToast } from '../../components/ui/Toast'
 import { errorMessage, unwrap } from '../../lib/api'
 import { formatDateTime } from '../../lib/format'
+import { isDoctorRole, roleLabel } from '../../lib/roles'
 
 export function UserSettings() {
   const notify = useToast()
@@ -63,12 +64,12 @@ export function UserSettings() {
       <div className="settings-list">
         {users.map((user) => (
           <div className={!user.isActive ? 'settings-row settings-row--muted' : 'settings-row'} key={user.id}>
-            <span className={`settings-user-icon ${user.role === 'doctor' ? 'settings-user-icon--doctor' : ''}`}>
-              {user.role === 'doctor' ? <Shield size={17} /> : <UserRound size={17} />}
+            <span className={`settings-user-icon ${isDoctorRole(user.role) ? 'settings-user-icon--doctor' : ''}`}>
+              {isDoctorRole(user.role) ? <Shield size={17} /> : <UserRound size={17} />}
             </span>
             <div>
               <strong>{user.displayName}</strong>
-              <span>@{user.username} · {user.role === 'doctor' ? 'Docteur' : 'Assistant(e)'}</span>
+              <span>@{user.username} · {roleLabel(user.role)}</span>
             </div>
             <span>{user.lastLoginAt ? `Vu ${formatDateTime(user.lastLoginAt)}` : 'Jamais connecté'}</span>
             <span className={user.isActive ? 'active-chip' : 'inactive-chip'}>
@@ -105,12 +106,12 @@ export function UserSettings() {
               required
             />
           </Field>
-          <Field label="Mot de passe" hint="Au moins 8 caractères" required>
+          <Field label="Mot de passe" hint="Au moins 4 caractères" required>
             <Input
               type="password"
               value={password}
               onChange={(event) => setPassword(event.target.value)}
-              minLength={8}
+              minLength={4}
               required
             />
           </Field>

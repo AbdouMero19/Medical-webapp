@@ -9,8 +9,9 @@ It is built with Electron, React, TypeScript and SQLite compiled to WebAssembly.
 - Daily dashboard and appointment scheduling
 - Appointment rescheduling, cancellation, completion and missed-visit tracking
 - Patient search, medical history and soft archives
-- Clinical visit records with an FDI odontogram, diagnosis, procedures and follow-up
-- Cash-payment ledger, receipts and calculated outstanding balances
+- Multi-appointment treatment plans with per-tooth procedures or one-price global care
+- Treatment progress, completion status and optional follow-up scheduling
+- Cash-payment ledger with per-treatment or per-tooth allocation
 - Append-only activity log for consultation and modification events
 - Configurable clinic details, procedures and DZD prices
 - Encrypted local SQLite persistence
@@ -31,7 +32,7 @@ src/
 ├── renderer/
 │   └── src/
 │       ├── components/      # Reusable layout and UI components
-│       ├── features/        # Appointment, patient, visit and settings modules
+│       ├── features/        # Appointment, patient, treatment and settings modules
 │       ├── lib/             # Formatting and API helpers
 │       ├── pages/           # Main application screens
 │       └── styles/          # Shared design system

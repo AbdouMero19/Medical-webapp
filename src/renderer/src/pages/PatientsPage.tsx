@@ -11,11 +11,14 @@ import {
 import type { PatientSummary, SessionUser } from '../../../shared/types'
 import { Button } from '../components/ui/Button'
 import { EmptyState } from '../components/ui/EmptyState'
+import { Pagination } from '../components/ui/Pagination'
 import { PatientDetailView } from '../features/patients/PatientDetailView'
 import { PatientForm } from '../features/patients/PatientForm'
 import { useToast } from '../components/ui/Toast'
 import { errorMessage, unwrap } from '../lib/api'
 import { formatDate, formatDateTime, formatMoney } from '../lib/format'
+
+const PAGE_SIZE = 12
 
 export function PatientsPage({ user }: { user: SessionUser }) {
   const notify = useToast()
@@ -24,6 +27,8 @@ export function PatientsPage({ user }: { user: SessionUser }) {
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [formOpen, setFormOpen] = useState(false)
   const [loading, setLoading] = useState(true)
+  const [page, setPage] = useState(1)
+  const visiblePatients = patients.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
 
   const load = useCallback(async () => {
     try {
@@ -41,11 +46,20 @@ export function PatientsPage({ user }: { user: SessionUser }) {
     return () => window.clearTimeout(timer)
   }, [load])
 
+  useEffect(() => {
+    setPage(1)
+  }, [query])
+
+  useEffect(() => {
+    const lastPage = Math.max(1, Math.ceil(patients.length / PAGE_SIZE))
+    if (page > lastPage) setPage(lastPage)
+  }, [page, patients.length])
+
   if (selectedId) {
     return (
       <PatientDetailView
         patientId={selectedId}
-        role={user.role}
+        user={user}
         onBack={() => {
           setSelectedId(null)
           void load()
@@ -94,7 +108,7 @@ export function PatientsPage({ user }: { user: SessionUser }) {
           </div>
           {loading ? (
             <div className="loading-list">{[1, 2, 3, 4, 5].map((item) => <i key={item} />)}</div>
-          ) : patients.length ? patients.map((patient) => (
+          ) : patients.length ? visiblePatients.map((patient) => (
             <button
               className="data-table__row"
               key={patient.id}
@@ -147,6 +161,7 @@ export function PatientsPage({ user }: { user: SessionUser }) {
             />
           )}
         </div>
+        <Pagination page={page} pageSize={PAGE_SIZE} totalItems={patients.length} onPageChange={setPage} />
       </section>
 
       <PatientForm

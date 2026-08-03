@@ -31,7 +31,7 @@ try {
   await page.getByLabel('Téléphone').fill('0550 12 34 56')
   await page.getByRole('button', { name: 'Continuer' }).click()
   await page.getByLabel('Nom d’utilisateur').fill('docteur')
-  await page.getByLabel('Mot de passe').fill('Dentia-Test-2026')
+  await page.getByLabel('Mot de passe').fill('1234')
   await page.getByRole('button', { name: 'Créer le cabinet' }).click()
   await page.getByRole('heading', { name: /voici votre journée/i }).waitFor()
 
@@ -65,33 +65,75 @@ try {
       String(date.getMonth() + 1).padStart(2, '0'),
       String(date.getDate()).padStart(2, '0')
     ].join('-')
-    const visit = await window.clinic.saveVisit({
+    const followUp = new Date(date)
+    followUp.setDate(followUp.getDate() + 7)
+    const followUpDate = [
+      followUp.getFullYear(),
+      String(followUp.getMonth() + 1).padStart(2, '0'),
+      String(followUp.getDate()).padStart(2, '0')
+    ].join('-')
+    const treatment = await window.clinic.saveTreatment({
       patientId: id,
-      visitDate: localDate,
-      symptoms: 'Douleur au froid',
+      title: 'Traitement carie 16',
       diagnosis: 'Carie occlusale',
-      clinicalNotes: 'Soin réalisé sans complication',
-      followUpDate: null,
-      status: 'completed',
+      description: 'Restauration de la dent 16',
+      scope: 'selected',
+      startedAt: localDate,
       teeth: [{
         toothCode: '16',
-        condition: 'Carie',
-        treatment: 'Composite',
-        notes: ''
-      }],
-      procedures: [{
         procedureId: consultation.id,
-        description: consultation.name,
-        quantity: 1,
-        unitPriceMinor: consultation.defaultPriceMinor
+        procedureName: consultation.name,
+        plannedPriceMinor: consultation.defaultPriceMinor,
+        notes: 'Carie occlusale'
       }]
     })
-    if (!visit.ok) throw new Error(visit.error)
+    if (!treatment.ok) throw new Error(treatment.error)
+    const detail = await window.clinic.getPatient(id)
+    if (!detail.ok) throw new Error(detail.error)
+    const treatmentTooth = detail.data.treatments
+      .find((item) => item.id === treatment.data.id)?.teeth[0]
+    if (!treatmentTooth) throw new Error('Treatment tooth was not created.')
+    const progress = await window.clinic.addTreatmentProgress({
+      treatmentId: treatment.data.id,
+      progressDate: localDate,
+      generalNotes: 'Soin réalisé sans complication',
+      statusAfter: 'in_progress',
+      teeth: [{
+        treatmentToothId: treatmentTooth.id,
+        toothCode: '16',
+        notes: 'Composite posé',
+        statusAfter: 'completed'
+      }],
+      nextAppointment: {
+        startAt: `${followUpDate}T10:00`,
+        durationMinutes: 30,
+        reason: 'Contrôle après soin',
+        notes: 'Créé depuis le traitement'
+      }
+    })
+    if (!progress.ok) throw new Error(progress.error)
+    const followUpAppointments = await window.clinic.listAppointments({
+      from: `${followUpDate}T00:00`,
+      to: `${followUpDate}T23:59`
+    })
+    if (
+      !followUpAppointments.ok
+      || !followUpAppointments.data.some((appointment) =>
+        appointment.patientId === id && appointment.reason === 'Contrôle après soin'
+      )
+    ) {
+      throw new Error('The treatment follow-up appointment was not created.')
+    }
     const payment = await window.clinic.recordPayment({
       patientId: id,
       amountMinor: 100000,
       paidAt: localDate,
-      note: 'Espèces'
+      note: 'Espèces',
+      allocations: [{
+        treatmentId: treatment.data.id,
+        toothCode: '16',
+        amountMinor: 100000
+      }]
     })
     if (!payment.ok) throw new Error(payment.error)
   }, patientId)
@@ -159,12 +201,12 @@ try {
   await app.close()
   page = await launch()
   await page.getByLabel('Nom d’utilisateur').fill('docteur')
-  await page.getByLabel('Mot de passe').fill('Dentia-Test-2026')
+  await page.getByLabel('Mot de passe').fill('1234')
   await page.getByRole('button', { name: 'Ouvrir la session' }).click()
   await page.getByRole('button', { name: 'Patients' }).click()
   await page.getByText('Bensalem Nadia').waitFor()
   const audit = await page.evaluate(() => window.clinic.listAudit({ limit: 50 }))
-  if (!audit.ok || !audit.data.some((event) => event.action === 'visit.create')) {
+  if (!audit.ok || !audit.data.some((event) => event.action === 'treatment.progress')) {
     throw new Error('Clinical audit event was not persisted.')
   }
 
@@ -175,10 +217,12 @@ try {
     checks: [
       'first-run setup',
       'encrypted SQLite persistence',
-      'patient and clinical visit',
+      'patient treatment with per-tooth procedure',
+      'treatment progress and follow-up appointment',
+      'four-character account password',
       'appointment without a patient record',
       'weekly calendar view',
-      'cash payment ledger',
+      'tooth-allocated cash payment ledger',
       'verified encrypted backup',
       'restart and login',
       'labeled audit trail with actor names'

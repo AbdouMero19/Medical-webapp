@@ -120,8 +120,8 @@ export class BackupService {
     passphrase: string,
     actorId: string
   ): Promise<BackupRecord> {
-    if (passphrase.length < 10) {
-      throw new Error('Utilisez un mot de passe d’au moins 10 caractères.')
+    if (passphrase.length < 4) {
+      throw new Error('Utilisez un mot de passe d’au moins 4 caractères.')
     }
     return this.createAt(filePath, passphrase, 'export', actorId)
   }
