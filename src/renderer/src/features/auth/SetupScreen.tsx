@@ -24,7 +24,7 @@ export function SetupScreen({
   const notify = useToast()
   const [step, setStep] = useState(1)
   const [saving, setSaving] = useState(false)
-  const [restorePassphrase, setRestorePassphrase] = useState('')
+  const [restorePassword, setRestorePassword] = useState('')
   const [restoring, setRestoring] = useState(false)
   const [form, setForm] = useState<SetupInput>({
     clinicName: '',
@@ -58,13 +58,13 @@ export function SetupScreen({
   }
 
   const restore = async () => {
-    if (restorePassphrase.length < 4) {
-      notify('Le mot de passe de récupération doit contenir au moins 4 caractères.', 'error')
+    if (restorePassword.length < 4) {
+      notify('Le mot de passe du chef docteur doit contenir au moins 4 caractères.', 'error')
       return
     }
     try {
       setRestoring(true)
-      const result = unwrap(await window.clinic.restoreBackup({ passphrase: restorePassphrase }))
+      const result = unwrap(await window.clinic.restoreBackup({ password: restorePassword }))
       if (result.restored) {
         notify('Cabinet restauré. Connectez-vous avec votre compte.')
         onRestored()
@@ -208,9 +208,9 @@ export function SetupScreen({
             <div className="restore-strip__controls">
               <Input
                 type="password"
-                placeholder="Mot de passe de récupération"
-                value={restorePassphrase}
-                onChange={(event) => setRestorePassphrase(event.target.value)}
+                placeholder="Mot de passe du chef docteur"
+                value={restorePassword}
+                onChange={(event) => setRestorePassword(event.target.value)}
                 minLength={4}
               />
               <Button

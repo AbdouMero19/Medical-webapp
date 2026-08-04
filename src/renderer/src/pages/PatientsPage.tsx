@@ -22,15 +22,18 @@ const PAGE_SIZE = 12
 
 export function PatientsPage({
   user,
-  initialPatientId = null
+  initialPatientId = null,
+  initialTreatmentId = null
 }: {
   user: SessionUser
   initialPatientId?: string | null
+  initialTreatmentId?: string | null
 }) {
   const notify = useToast()
   const [patients, setPatients] = useState<PatientSummary[]>([])
   const [query, setQuery] = useState('')
   const [selectedId, setSelectedId] = useState<string | null>(initialPatientId)
+  const [selectedTreatmentId, setSelectedTreatmentId] = useState<string | null>(initialTreatmentId)
   const [formOpen, setFormOpen] = useState(false)
   const [loading, setLoading] = useState(true)
   const [page, setPage] = useState(1)
@@ -65,13 +68,16 @@ export function PatientsPage({
     return (
       <PatientDetailView
         patientId={selectedId}
+        initialTreatmentId={selectedTreatmentId}
         user={user}
         onBack={() => {
           setSelectedId(null)
+          setSelectedTreatmentId(null)
           void load()
         }}
         onArchived={() => {
           setSelectedId(null)
+          setSelectedTreatmentId(null)
           void load()
         }}
       />
@@ -119,7 +125,10 @@ export function PatientsPage({
             <button
               className="data-table__row"
               key={patient.id}
-              onClick={() => setSelectedId(patient.id)}
+              onClick={() => {
+                setSelectedTreatmentId(null)
+                setSelectedId(patient.id)
+              }}
             >
               <span className="patient-cell">
                 <i className="patient-cell__avatar">
@@ -180,6 +189,7 @@ export function PatientsPage({
         onClose={() => setFormOpen(false)}
         onSaved={(id) => {
           void load()
+          setSelectedTreatmentId(null)
           setSelectedId(id)
         }}
         role={user.role}

@@ -3,9 +3,7 @@ import { CalendarPlus, Check } from 'lucide-react'
 import type {
   PatientDetail,
   Treatment,
-  TreatmentProgressInput,
-  TreatmentStatus,
-  TreatmentToothStatus
+  TreatmentStatus
 } from '../../../../shared/types'
 import { Button } from '../../components/ui/Button'
 import { Field, Input, Select, Textarea } from '../../components/ui/FormField'
@@ -20,8 +18,6 @@ import {
 } from '../../lib/format'
 import { ToothIcon } from './ToothIcon'
 import { TreatmentAppointmentPicker } from './TreatmentAppointmentPicker'
-
-type ToothUpdate = TreatmentProgressInput['teeth'][number]
 
 export function TreatmentProgressForm({
   open,
@@ -42,7 +38,6 @@ export function TreatmentProgressForm({
   const [appointmentId, setAppointmentId] = useState('')
   const [generalNotes, setGeneralNotes] = useState('')
   const [statusAfter, setStatusAfter] = useState<TreatmentStatus>('in_progress')
-  const [updates, setUpdates] = useState<ToothUpdate[]>([])
   const [scheduleNext, setScheduleNext] = useState(false)
   const [nextDate, setNextDate] = useState('')
   const [nextTime, setNextTime] = useState('09:00')
@@ -56,7 +51,6 @@ export function TreatmentProgressForm({
     setAppointmentId('')
     setGeneralNotes('')
     setStatusAfter(treatment.status === 'planned' ? 'in_progress' : treatment.status)
-    setUpdates([])
     setScheduleNext(false)
     setNextDate('')
     setNextTime('09:00')
@@ -74,50 +68,27 @@ export function TreatmentProgressForm({
 
   if (!treatment) return null
 
-  const allTeethWillBeCompleted = treatment.scope === 'selected'
-    && treatment.teeth.length > 0
-    && treatment.teeth.every((tooth) => {
-      const update = updates.find((item) => item.treatmentToothId === tooth.id)
-      return update ? update.statusAfter === 'completed' : tooth.status === 'completed'
-    })
-  const effectiveStatusAfter: TreatmentStatus = allTeethWillBeCompleted
-    ? 'completed'
-    : statusAfter
-
-  const toggleTooth = (toothId: string) => {
-    const tooth = treatment.teeth.find((item) => item.id === toothId)
-    if (!tooth) return
-    setUpdates((current) => current.some((item) => item.treatmentToothId === toothId)
-      ? current.filter((item) => item.treatmentToothId !== toothId)
-      : [...current, {
-          treatmentToothId: tooth.id,
-          toothCode: tooth.toothCode,
-          notes: '',
-          statusAfter: tooth.status === 'completed' ? 'completed' : 'in_progress'
-        }])
-  }
-
-  const updateTooth = (
-    toothId: string,
-    field: 'notes' | 'statusAfter',
-    value: string
-  ) => {
-    setUpdates((current) => current.map((item) => item.treatmentToothId === toothId
-      ? { ...item, [field]: value }
-      : item))
-  }
+  const effectiveStatusAfter = statusAfter
 
   const submit = async (event: FormEvent) => {
     event.preventDefault()
     try {
       setSaving(true)
+      const tooth = treatment.scope === 'selected' ? treatment.teeth[0] : undefined
       unwrap(await window.clinic.addTreatmentProgress({
         treatmentId: treatment.id,
         appointmentId: appointmentId || null,
         progressDate,
         generalNotes,
         statusAfter: effectiveStatusAfter,
-        teeth: updates,
+        teeth: tooth ? [{
+          treatmentToothId: tooth.id,
+          toothCode: tooth.toothCode,
+          notes: '',
+          statusAfter: effectiveStatusAfter === 'completed'
+            ? 'completed'
+            : tooth.status === 'completed' ? 'completed' : 'in_progress'
+        }] : [],
         nextAppointment: scheduleNext && nextDate ? {
           startAt: `${nextDate}T${nextTime}`,
           durationMinutes: nextDuration,
@@ -183,43 +154,23 @@ export function TreatmentProgressForm({
           {effectiveStatusAfter === 'completed' && (
             <div className="completion-note"><Check size={16} /> {treatment.scope === 'all'
               ? 'Le traitement global sera marqué terminé et son prix unique sera facturé.'
-              : 'Toutes les dents seront marquées terminées et les actes non facturés seront ajoutés au solde.'}</div>
+              : 'La dent sera marquée terminée et l’acte non facturé sera ajouté au solde.'}</div>
           )}
         </section>
 
-        {treatment.scope === 'selected' && <section className="form-section">
-          <span className="form-section__title">Avancement par dent</span>
-          <p className="form-section__hint">Sélectionnez uniquement les dents travaillées pendant cette séance.</p>
-          <div className="progress-tooth-picker">
-            {treatment.teeth.map((tooth) => {
-              const selected = updates.some((item) => item.treatmentToothId === tooth.id)
-              return (
-                <button type="button" key={tooth.id} className={selected ? 'is-selected' : ''} onClick={() => toggleTooth(tooth.id)}>
-                  <ToothIcon code={tooth.toothCode} selected={selected} />
-                  <strong>{tooth.toothCode}</strong>
-                  <span>{tooth.procedureName}</span>
-                  <small>{treatmentToothStatusLabels[tooth.status]}</small>
-                  {selected && <Check size={13} />}
-                </button>
-              )
-            })}
-          </div>
-          {!!updates.length && (
-            <div className="progress-tooth-updates">
-              {updates.map((update) => (
-                <div key={update.treatmentToothId || update.toothCode}>
-                  <strong>Dent {update.toothCode}</strong>
-                  <Select value={update.statusAfter} onChange={(event) => updateTooth(update.treatmentToothId || '', 'statusAfter', event.target.value as TreatmentToothStatus)}>
-                    {(['planned', 'in_progress', 'completed'] as TreatmentToothStatus[]).map((status) => (
-                      <option key={status} value={status}>{treatmentToothStatusLabels[status]}</option>
-                    ))}
-                  </Select>
-                  <Input value={update.notes || ''} onChange={(event) => updateTooth(update.treatmentToothId || '', 'notes', event.target.value)} placeholder="Avancement sur cette dent…" />
-                </div>
-              ))}
+        {treatment.scope === 'selected' && treatment.teeth[0] && (
+          <section className="form-section">
+            <span className="form-section__title">Dent concernée</span>
+            <div className="progress-tooth-summary">
+              <span><ToothIcon code={treatment.teeth[0].toothCode} selected /></span>
+              <div>
+                <strong>Dent {treatment.teeth[0].toothCode}</strong>
+                <small>{treatment.teeth[0].procedureName} · {treatmentToothStatusLabels[treatment.teeth[0].status]}</small>
+              </div>
+              <em>Associée automatiquement</em>
             </div>
-          )}
-        </section>}
+          </section>
+        )}
 
         <section className="form-section">
           <button type="button" className={`follow-up-toggle ${scheduleNext ? 'is-active' : ''}`} onClick={() => setPickerOpen(true)}>

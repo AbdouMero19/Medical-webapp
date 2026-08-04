@@ -32,19 +32,22 @@ import {
   formatMoney
 } from '../../lib/format'
 import { TreatmentPanel } from '../treatments/TreatmentPanel'
+import { GeneralPlan } from '../treatments/GeneralPlan'
 import { PatientForm } from './PatientForm'
 import { PaymentForm } from './PaymentForm'
 
-type DetailTab = 'overview' | 'treatments' | 'payments' | 'appointments'
+type DetailTab = 'overview' | 'plan' | 'treatments' | 'payments' | 'appointments'
 const HISTORY_PAGE_SIZE = 10
 
 export function PatientDetailView({
   patientId,
+  initialTreatmentId = null,
   user,
   onBack,
   onArchived
 }: {
   patientId: string
+  initialTreatmentId?: string | null
   user: SessionUser
   onBack: () => void
   onArchived: () => void
@@ -52,7 +55,8 @@ export function PatientDetailView({
   const role = user.role
   const notify = useToast()
   const [patient, setPatient] = useState<PatientDetail | null>(null)
-  const [tab, setTab] = useState<DetailTab>('overview')
+  const [tab, setTab] = useState<DetailTab>(initialTreatmentId ? 'treatments' : 'overview')
+  const [focusedTreatmentId, setFocusedTreatmentId] = useState<string | null>(initialTreatmentId)
   const [editOpen, setEditOpen] = useState(false)
   const [paymentOpen, setPaymentOpen] = useState(false)
   const [loading, setLoading] = useState(true)
@@ -100,18 +104,6 @@ export function PatientDetailView({
     }
   }
 
-  const voidPayment = async (id: string) => {
-    const reason = window.prompt('Motif de l’annulation de ce paiement :') || ''
-    if (!reason) return
-    try {
-      unwrap(await window.clinic.voidPayment({ id, reason }))
-      notify('Paiement annulé. La trace reste visible.')
-      await load()
-    } catch (error) {
-      notify(errorMessage(error), 'error')
-    }
-  }
-
   if (loading || !patient) {
     return <div className="detail-loader"><i /><i /><i /></div>
   }
@@ -129,6 +121,7 @@ export function PatientDetailView({
   )
   const tabItems: Array<[DetailTab, string]> = [
     ['overview', 'Aperçu'],
+    ['plan', 'Plan général'],
     ['treatments', `Traitements (${patient.treatments.length})`],
     ['payments', 'Paiements'],
     ['appointments', 'Rendez-vous']
@@ -162,7 +155,7 @@ export function PatientDetailView({
           </Button>
           <Button
             icon={<Plus size={16} />}
-            onClick={() => setTab('treatments')}
+            onClick={() => { setFocusedTreatmentId(null); setTab('treatments') }}
           >
             Traitements
           </Button>
@@ -200,7 +193,10 @@ export function PatientDetailView({
           <button
             key={id}
             className={tab === id ? 'active' : ''}
-            onClick={() => setTab(id)}
+            onClick={() => {
+              if (id === 'treatments') setFocusedTreatmentId(null)
+              setTab(id)
+            }}
           >
             {label}
           </button>
@@ -324,8 +320,23 @@ export function PatientDetailView({
         </section>
       )}
 
+      {tab === 'plan' && (
+        <GeneralPlan
+          patient={patient}
+          onOpenTreatment={(treatmentId) => {
+            setFocusedTreatmentId(treatmentId)
+            setTab('treatments')
+          }}
+        />
+      )}
+
       {tab === 'treatments' && (
-        <TreatmentPanel patient={patient} user={user} onReload={load} />
+        <TreatmentPanel
+          patient={patient}
+          user={user}
+          onReload={load}
+          focusedTreatmentId={focusedTreatmentId}
+        />
       )}
 
       {tab === 'payments' && (
@@ -360,11 +371,6 @@ export function PatientDetailView({
                       {payment.voidedAt && <small>Annulé : {payment.voidReason}</small>}
                     </div>
                     <strong>{formatMoney(payment.amountMinor)}</strong>
-                    {!payment.voidedAt && isDoctorRole(role) && (
-                      <button className="icon-button" onClick={() => voidPayment(payment.id)}>
-                        <Trash2 size={15} />
-                      </button>
-                    )}
                   </div>
                 ))}
               </div>

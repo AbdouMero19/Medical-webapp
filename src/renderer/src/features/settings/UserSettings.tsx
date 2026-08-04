@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { Plus, Shield, UserRound, UserX } from 'lucide-react'
+import { KeyRound, Plus, Shield, UserRound, UserX } from 'lucide-react'
 import type { Role, UserAccount } from '../../../../shared/types'
 import { Button } from '../../components/ui/Button'
 import { Field, Input, Select } from '../../components/ui/FormField'
@@ -18,6 +18,10 @@ export function UserSettings() {
   const [password, setPassword] = useState('')
   const [role, setRole] = useState<Role>('assistant')
   const [saving, setSaving] = useState(false)
+  const [passwordUser, setPasswordUser] = useState<UserAccount | null>(null)
+  const [newPassword, setNewPassword] = useState('')
+  const [passwordConfirmation, setPasswordConfirmation] = useState('')
+  const [changingPassword, setChangingPassword] = useState(false)
 
   const load = useCallback(async () => {
     const result = await window.clinic.listUsers()
@@ -53,6 +57,34 @@ export function UserSettings() {
     }
   }
 
+  const closePasswordModal = () => {
+    setPasswordUser(null)
+    setNewPassword('')
+    setPasswordConfirmation('')
+  }
+
+  const submitPassword = async (event: FormEvent) => {
+    event.preventDefault()
+    if (!passwordUser) return
+    if (newPassword !== passwordConfirmation) {
+      notify('Les deux nouveaux mots de passe ne correspondent pas.', 'error')
+      return
+    }
+    try {
+      setChangingPassword(true)
+      unwrap(await window.clinic.changeUserPassword({
+        id: passwordUser.id,
+        newPassword
+      }))
+      notify(`Mot de passe de ${passwordUser.displayName} modifié.`)
+      closePasswordModal()
+    } catch (error) {
+      notify(errorMessage(error), 'error')
+    } finally {
+      setChangingPassword(false)
+    }
+  }
+
   return (
     <>
       <div className="settings-section-heading">
@@ -75,9 +107,14 @@ export function UserSettings() {
             <span className={user.isActive ? 'active-chip' : 'inactive-chip'}>
               {user.isActive ? 'Actif' : 'Désactivé'}
             </span>
-            <button className="icon-button" onClick={() => toggle(user)} title="Activer / désactiver">
-              <UserX size={16} />
-            </button>
+            <div className="settings-row__actions">
+              <button className="icon-button" onClick={() => setPasswordUser(user)} title="Définir un nouveau mot de passe">
+                <KeyRound size={16} />
+              </button>
+              <button className="icon-button" onClick={() => toggle(user)} title="Activer / désactiver">
+                <UserX size={16} />
+              </button>
+            </div>
           </div>
         ))}
       </div>
@@ -121,6 +158,45 @@ export function UserSettings() {
               <option value="doctor">Docteur</option>
               <option value="chief_doctor">Chef docteur</option>
             </Select>
+          </Field>
+        </form>
+      </Modal>
+      <Modal
+        open={Boolean(passwordUser)}
+        onClose={() => !changingPassword && closePasswordModal()}
+        title="Changer le mot de passe"
+        description={passwordUser
+          ? `Définissez un nouveau mot de passe pour ${passwordUser.displayName}. Le mot de passe actuel n’est jamais affiché.`
+          : ''}
+        size="sm"
+        footer={
+          <>
+            <Button variant="ghost" onClick={closePasswordModal} disabled={changingPassword}>Annuler</Button>
+            <Button type="submit" form="change-password-form" loading={changingPassword}>Enregistrer</Button>
+          </>
+        }
+      >
+        <form id="change-password-form" className="stack-form" onSubmit={submitPassword}>
+          <Field label="Nouveau mot de passe" hint="Au moins 4 caractères" required>
+            <Input
+              type="password"
+              value={newPassword}
+              onChange={(event) => setNewPassword(event.target.value)}
+              minLength={4}
+              autoComplete="new-password"
+              autoFocus
+              required
+            />
+          </Field>
+          <Field label="Confirmer le nouveau mot de passe" required>
+            <Input
+              type="password"
+              value={passwordConfirmation}
+              onChange={(event) => setPasswordConfirmation(event.target.value)}
+              minLength={4}
+              autoComplete="new-password"
+              required
+            />
           </Field>
         </form>
       </Modal>

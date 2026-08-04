@@ -74,6 +74,15 @@ try {
   if (!chiefAccounts.includes(staff.secondChiefId) || chiefAccounts.length < 2) {
     throw new Error('A chief doctor could not create another chief doctor account.')
   }
+  await page.getByRole('button', { name: 'Paramètres', exact: true }).click()
+  await page.getByRole('button', { name: /Utilisateurs/ }).click()
+  const doctorUserRow = page.locator('.settings-row').filter({ hasText: 'Dr. Samir Test' })
+  await doctorUserRow.getByTitle('Définir un nouveau mot de passe').click()
+  await page.getByLabel(/^Nouveau mot de passe/).fill('5678')
+  await page.getByLabel(/^Confirmer le nouveau mot de passe/).fill('5678')
+  await page.getByRole('button', { name: 'Enregistrer', exact: true }).click()
+  await page.getByText('Mot de passe de Dr. Samir Test modifié.').waitFor()
+  await page.getByRole('button', { name: 'Vue d’ensemble', exact: true }).click()
 
   const patientId = await page.evaluate(async () => {
     const patient = await window.clinic.createPatient({
@@ -171,7 +180,7 @@ try {
       note: 'Espèces',
       allocations: [{
         treatmentId: treatment.data.id,
-        toothCode: '16',
+        toothCode: null,
         amountMinor: 100000
       }]
     })
@@ -251,12 +260,52 @@ try {
   }, { doctorId: staff.doctorId, patientId })
 
   await page.evaluate(async ({ folder }) => {
+    const rejected = await window.clinic.configureBackup({
+      folder,
+      password: '9999'
+    })
+    if (rejected.ok) throw new Error('Backup settings accepted a password other than the signed-in chief password.')
     const configured = await window.clinic.configureBackup({
       folder,
-      passphrase: 'Recovery-Dentia-2026'
+      password: '1234'
     })
     if (!configured.ok) throw new Error(configured.error)
   }, { folder: backupDir })
+
+  const financialOverview = await page.evaluate(async () => {
+    if (typeof window.clinic.voidPayment !== 'undefined') {
+      throw new Error('The renderer still exposes a payment deletion or cancellation API.')
+    }
+    const result = await window.clinic.getPaymentHistory()
+    if (!result.ok) throw new Error(result.error)
+    return result.data
+  })
+  if (
+    financialOverview.estimatedTotalMinor <= 0
+    || financialOverview.paidTotalMinor !== 100000
+    || financialOverview.remainingTotalMinor !== financialOverview.estimatedTotalMinor - 100000
+  ) {
+    throw new Error(`Unexpected payment dashboard totals: ${JSON.stringify(financialOverview)}`)
+  }
+  await page.locator('.sidebar').getByRole('button', { name: 'Paiements', exact: true }).click()
+  await page.getByRole('heading', { name: 'Paiements', exact: true }).waitFor()
+  await page.locator('.payments-summary-card--paid').getByText('Total payé', { exact: true }).waitFor()
+  let paymentHistoryRow = page.locator('.payment-history-row').filter({ hasText: 'Nadia Bensalem' })
+  await paymentHistoryRow.getByText(/^À solder/).waitFor()
+  await paymentHistoryRow.getByRole('button', { name: 'Nadia Bensalem', exact: true }).click()
+  await page.getByRole('heading', { name: 'Nadia Bensalem', exact: true }).waitFor()
+  await page.locator('.sidebar').getByRole('button', { name: 'Paiements', exact: true }).click()
+  paymentHistoryRow = page.locator('.payment-history-row').filter({ hasText: 'Nadia Bensalem' })
+  const paidTreatmentTitle = financialOverview.payments[0].allocations[0].treatmentTitle
+  if (!paidTreatmentTitle) throw new Error('The payment history has no linked treatment title.')
+  await paymentHistoryRow.getByRole('button', { name: paidTreatmentTitle, exact: true }).click()
+  await page.getByRole('heading', { name: 'Traitements', exact: true }).waitFor()
+  await page.locator('.treatment-card.is-expanded').filter({ hasText: paidTreatmentTitle }).waitFor()
+  await page.locator('.sidebar').getByRole('button', { name: 'Paiements', exact: true }).click()
+  await page.getByLabel('Filtrer par docteur').selectOption(staff.doctorId)
+  await page.getByText('Aucun paiement enregistré', { exact: true }).waitFor()
+  await page.getByLabel('Filtrer par docteur').selectOption('')
+  await page.locator('.payment-history-row').filter({ hasText: 'Nadia Bensalem' }).waitFor()
 
   await page.getByRole('button', { name: 'Vue d’ensemble', exact: true }).click()
   let dashboardRow = page.locator('.schedule-row').filter({ hasText: dashboardAppointment.name })
@@ -735,6 +784,19 @@ try {
   if (await reasonInput.getAttribute('required') !== null) {
     throw new Error('The appointment reason is still required.')
   }
+  const patientSearch = page.getByPlaceholder('Rechercher par prénom, nom ou téléphone…')
+  for (const term of ['Nadia', 'Bensalem', '0661']) {
+    await patientSearch.fill(term)
+    await page.getByRole('option', { name: /Bensalem Nadia/ }).waitFor()
+  }
+  await page.getByRole('option', { name: /Bensalem Nadia/ }).click()
+  if (!await patientSearch.inputValue().then((value) => value.includes('Bensalem Nadia'))) {
+    throw new Error('Selecting a live patient search result did not link it in the appointment form.')
+  }
+  const compactHelpSize = Number.parseFloat(await page.locator('.patient-mode__options small').first().evaluate(
+    (element) => window.getComputedStyle(element).fontSize
+  ))
+  if (compactHelpSize < 9) throw new Error(`Compact helper text is still too small: ${compactHelpSize}px`)
   await page.getByRole('button', { name: /Patient sans dossier/ }).click()
   for (const [label, placeholder] of [
     ['Prénom', 'Ex. Amine'],
@@ -779,7 +841,12 @@ try {
   await page.getByLabel('Nom d’utilisateur').selectOption('assistante')
   await page.getByLabel('Mot de passe').fill('1234')
   await page.getByRole('button', { name: 'Ouvrir la session' }).click()
-  await page.evaluate(async ({ patientId, doctorId }) => {
+  if (await page.getByRole('button', { name: 'Paiements', exact: true }).count()) {
+    throw new Error('The payments menu is visible to an assistant.')
+  }
+  const assistantPaymentHistory = await page.evaluate(() => window.clinic.getPaymentHistory())
+  if (assistantPaymentHistory.ok) throw new Error('An assistant accessed the payment history API.')
+  const pickerTreatmentName = await page.evaluate(async ({ patientId, doctorId }) => {
     const procedures = await window.clinic.listProcedures()
     if (!procedures.ok || !procedures.data[0]) throw new Error('No procedure available for picker treatment.')
     const date = new Date()
@@ -801,12 +868,24 @@ try {
       }]
     })
     if (!treatment.ok) throw new Error(treatment.error)
+    return procedures.data[0].name
   }, { patientId, doctorId: staff.doctorId })
   await page.getByRole('button', { name: 'Patients' }).click()
   await page.getByText('Bensalem Nadia').click()
-  await page.getByRole('button', { name: /Traitements \(/ }).click()
-  await page.getByText('Suivi sélecteur calendrier').waitFor()
-  await page.getByRole('button', { name: 'Ajouter un avancement', exact: true }).click()
+  await page.getByRole('button', { name: 'Plan général' }).click()
+  await page.getByRole('heading', { name: 'Plan général' }).waitFor()
+  await page.getByRole('button', { name: 'Dent 16, sélectionnée' }).click()
+  await page.locator('.general-plan__treatment-card').filter({ hasText: '16' }).first().click()
+  await page.getByRole('heading', { name: 'Traitements', exact: true }).waitFor()
+  await page.locator('.treatment-card.is-expanded').filter({ hasText: 'Dent 16' }).waitFor()
+  const pickerTreatmentCard = page.locator('.treatment-card').filter({ hasText: 'Dent 11' }).first()
+  await pickerTreatmentCard.getByText(pickerTreatmentName).first().waitFor()
+  await pickerTreatmentCard.locator('.treatment-card__summary').click()
+  await pickerTreatmentCard.getByRole('button', { name: 'Ajouter un avancement', exact: true }).click()
+  await page.getByText('Dent concernée', { exact: true }).waitFor()
+  if (await page.locator('.progress-tooth-picker, .progress-tooth-updates').count()) {
+    throw new Error('The advancement form still exposes per-tooth selection or per-tooth fields.')
+  }
   const progressNotes = page.getByLabel('Avancement général (optionnel)')
   await progressNotes.fill('Brouillon clinique conservé')
   await page.getByRole('button', { name: /Planifier la prochaine séance/ }).click()
@@ -828,7 +907,7 @@ try {
   }
   await page.getByRole('button', { name: 'Enregistrer l’avancement', exact: true }).click()
   await page.getByText('Avancement enregistré et prochain rendez-vous créé.').waitFor()
-  const pickerAppointment = await page.evaluate(async ({ date, patientId }) => {
+  const pickerAppointment = await page.evaluate(async ({ date, patientId, pickerTreatmentName }) => {
     const result = await window.clinic.listAppointments({
       from: `${date}T00:00`,
       to: `${date}T23:59`
@@ -837,12 +916,23 @@ try {
     return result.data.find((appointment) => (
       appointment.patientId === patientId
       && appointment.startAt === `${date}T10:30`
-      && appointment.reason.includes('Suivi sélecteur calendrier')
+      && appointment.reason.includes(pickerTreatmentName)
     ))
-  }, { date: pickerDate, patientId })
+  }, { date: pickerDate, patientId, pickerTreatmentName })
   if (!pickerAppointment) throw new Error('Saving the advancement did not create the calendar-picked appointment.')
   await page.getByRole('button', { name: 'Nouveau traitement' }).click()
   await page.getByLabel('Docteur responsable').selectOption(staff.doctorId)
+  if (await page.getByLabel('Titre').count()) {
+    throw new Error('The obsolete treatment title field is still visible.')
+  }
+  await page.getByRole('button', { name: 'Dent 11', exact: true }).click()
+  await page.getByRole('button', { name: 'Dent 12', exact: true }).click()
+  if (
+    await page.getByRole('button', { name: 'Dent 11', exact: true }).getAttribute('aria-pressed') !== 'false'
+    || await page.getByRole('button', { name: 'Dent 12, sélectionnée', exact: true }).getAttribute('aria-pressed') !== 'true'
+  ) {
+    throw new Error('The treatment form did not limit the selection to one tooth.')
+  }
   await page.getByRole('button', { name: 'Annuler' }).click()
   await page.getByRole('button', { name: 'Patients', exact: true }).click()
   await page.getByRole('heading', { name: 'Patients', exact: true }).waitFor()
@@ -852,8 +942,13 @@ try {
   await app.close()
   page = await launch()
   await page.getByLabel('Nom d’utilisateur').selectOption('docteur-deux')
-  await page.getByLabel('Mot de passe').fill('1234')
+  await page.getByLabel('Mot de passe').fill('5678')
   await page.getByRole('button', { name: 'Ouvrir la session' }).click()
+  await page.getByRole('button', { name: 'Paiements', exact: true }).waitFor()
+  const doctorPaymentHistory = await page.evaluate(() => window.clinic.getPaymentHistory())
+  if (!doctorPaymentHistory.ok || doctorPaymentHistory.data.payments.some((payment) => payment.doctorName !== 'Dr. Samir Test')) {
+    throw new Error('A doctor received payment history belonging to another doctor.')
+  }
   await page.getByRole('button', { name: 'Journal d’activité', exact: true }).click()
   await page.getByRole('heading', { name: 'Journal d’activité', exact: true }).waitFor()
   await page.getByRole('button', { name: 'Patients' }).click()
@@ -873,6 +968,7 @@ try {
       'patient treatment with per-tooth procedure',
       'treatment progress and follow-up appointment',
       'four-character account password',
+      'chief-doctor password replacement without password disclosure',
       'multiple chief-doctor accounts',
       'provisional patient creation from appointment',
       'provisional record markers and navigation',
@@ -908,13 +1004,25 @@ try {
       'inline appointment time editing',
       'waiting appointment default and five-status workflow',
       'appointment-to-patient navigation',
-      'tooth-allocated cash payment ledger',
+      'treatment-allocated cash payment ledger',
+      'role-scoped read-only payment history page',
+      'payment dashboard totals and chief-doctor filter',
+      'assistant payment-history denial',
+      'outstanding-treatment payment indicator',
+      'payment-to-patient and payment-to-treatment navigation',
+      'single-tooth treatment selection',
+      'act-derived treatment title',
+      'patient general dental plan',
+      'general-plan exact-treatment navigation',
       'assistant treatment entry with doctor assignment',
       'treatment advancement calendar slot picker',
+      'single-tooth automatic advancement association',
       'treatment advancement draft preservation',
       'doctor-specific calendar filter',
       'different-doctor appointment overlap',
       'quarter-hour appointment input',
+      'appointment patient search by first name, last name and phone',
+      'improved compact-text readability',
       'optional appointment reason',
       'separate provisional patient identity fields',
       'patient treating-doctor summary',
@@ -923,6 +1031,7 @@ try {
       'doctor activity-journal access',
       'maximized startup and header clock',
       'verified encrypted backup',
+      'signed-in chief password backup authorization',
       'restart and login',
       'labeled audit trail with actor names'
     ]

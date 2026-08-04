@@ -105,7 +105,7 @@ export class BackupService {
     const settings = this.database.getSettings()
     const passphrase = this.getConfiguredPassphrase()
     if (!settings.backupFolder || !passphrase) {
-      throw new Error('Configurez d’abord le dossier et le mot de passe de sauvegarde.')
+      throw new Error('Configurez d’abord le dossier de sauvegarde avec votre mot de passe de connexion.')
     }
     fs.mkdirSync(settings.backupFolder, { recursive: true })
     const filePath = path.join(

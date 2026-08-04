@@ -88,7 +88,7 @@ const treatmentSchema = z.object({
   id: z.string().uuid().optional(),
   patientId: z.string().uuid(),
   doctorId: z.string().uuid().optional(),
-  title: requiredText,
+  title: z.string().default(''),
   diagnosis: z.string().default(''),
   description: z.string().default(''),
   scope: z.enum(['all', 'selected']),
@@ -112,11 +112,11 @@ const treatmentSchema = z.object({
       message: 'Sélectionnez un acte pour le traitement global.'
     })
   }
-  if (input.scope === 'selected' && !input.teeth.length) {
+  if (input.scope === 'selected' && input.teeth.length !== 1) {
     context.addIssue({
       code: 'custom',
       path: ['teeth'],
-      message: 'Sélectionnez au moins une dent.'
+      message: 'Sélectionnez exactement une dent pour ce traitement.'
     })
   }
 })
@@ -382,14 +382,12 @@ export function registerIpcHandlers(context: HandlerContext): void {
     return result
   })
 
-  register('payments:void', (raw: unknown) => {
+  register('payments:history', (raw: unknown) => {
     const session = requireClinicalUser()
     const input = z.object({
-      id: z.string().uuid(),
-      reason: requiredText
-    }).parse(raw)
-    database.voidPayment(input.id, input.reason, session)
-    changed()
+      doctorId: z.string().uuid().nullable().optional()
+    }).optional().parse(raw)
+    return database.getPaymentHistory(session, input?.doctorId)
   })
 
   register('procedures:list', (raw: unknown) => {
@@ -479,6 +477,16 @@ export function registerIpcHandlers(context: HandlerContext): void {
     changed()
   })
 
+  register('users:change-password', (raw: unknown) => {
+    const session = requireChiefDoctor()
+    const input = z.object({
+      id: z.string().uuid(),
+      newPassword: password
+    }).parse(raw)
+    database.changeUserPassword(input.id, input.newPassword, session.id)
+    changed()
+  })
+
   register('audit:list', (raw: unknown) => {
     requireAuditViewer()
     const input = z.object({
@@ -501,12 +509,15 @@ export function registerIpcHandlers(context: HandlerContext): void {
     const session = requireChiefDoctor()
     const input = z.object({
       folder: requiredText,
-      passphrase: z.string().min(4, 'Le mot de passe de récupération doit contenir au moins 4 caractères.')
+      password
     }).parse(raw)
+    if (!database.verifyUserPassword(session.id, input.password)) {
+      throw new Error('Le mot de passe de votre session est incorrect.')
+    }
     if (!fs.existsSync(input.folder)) fs.mkdirSync(input.folder, { recursive: true })
     database.configureBackup(
       path.resolve(input.folder),
-      backup.protectPassphrase(input.passphrase),
+      backup.protectPassphrase(input.password),
       session.id
     )
     await backup.createConfigured('manual', session.id)
@@ -519,26 +530,34 @@ export function registerIpcHandlers(context: HandlerContext): void {
 
   register('backup:export', async (raw: unknown) => {
     const session = requireChiefDoctor()
-    const passphrase = z.string().min(4).parse(raw)
+    const currentPassword = password.parse(raw)
+    if (!database.verifyUserPassword(session.id, currentPassword)) {
+      throw new Error('Le mot de passe de votre session est incorrect.')
+    }
     const result = await dialog.showSaveDialog(window, {
       title: 'Exporter le cabinet',
       defaultPath: `dentia-export-${new Date().toISOString().slice(0, 10)}.dentalbackup`,
       filters: [{ name: 'Sauvegarde Dentia', extensions: ['dentalbackup'] }]
     })
     if (result.canceled || !result.filePath) return null
-    return backup.createExport(result.filePath, passphrase, session.id)
+    return backup.createExport(result.filePath, currentPassword, session.id)
   })
 
   register('backup:restore', async (raw: unknown) => {
-    if (database.hasUsers()) requireChiefDoctor()
-    const passphrase = z.object({ passphrase: z.string().min(4) }).parse(raw).passphrase
+    const currentPassword = z.object({ password }).parse(raw).password
+    if (database.hasUsers()) {
+      const session = requireChiefDoctor()
+      if (!database.verifyUserPassword(session.id, currentPassword)) {
+        throw new Error('Le mot de passe de votre session est incorrect.')
+      }
+    }
     const result = await dialog.showOpenDialog(window, {
       title: 'Restaurer un cabinet',
       properties: ['openFile'],
       filters: [{ name: 'Sauvegarde Dentia', extensions: ['dentalbackup'] }]
     })
     if (result.canceled || !result.filePaths[0]) return { restored: false }
-    await backup.restore(result.filePaths[0], passphrase)
+    await backup.restore(result.filePaths[0], currentPassword)
     setSession(null)
     return { restored: true }
   })

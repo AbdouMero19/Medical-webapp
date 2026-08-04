@@ -194,7 +194,7 @@ export function DashboardPage({
                 ? data.backup.lastSuccessAt
                   ? `Dernière copie vérifiée le ${formatDateTime(data.backup.lastSuccessAt)}.`
                   : 'La destination est prête. La première copie sera créée automatiquement.'
-                : 'Choisissez un dossier externe et un mot de passe de récupération.'}
+                : 'Choisissez un dossier externe et confirmez votre mot de passe de connexion.'}
             </p>
             <button onClick={() => onNavigate('settings')}>
               <DatabaseBackup size={16} />

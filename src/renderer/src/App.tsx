@@ -11,6 +11,7 @@ import { SetupScreen } from './features/auth/SetupScreen'
 import { DashboardPage } from './pages/DashboardPage'
 import { AppointmentsPage } from './pages/AppointmentsPage'
 import { PatientsPage } from './pages/PatientsPage'
+import { PaymentsPage } from './pages/PaymentsPage'
 import { ArchivePage } from './pages/ArchivePage'
 import { AuditPage } from './pages/AuditPage'
 import { SettingsPage } from './pages/SettingsPage'
@@ -22,6 +23,7 @@ export default function App() {
   const [page, setPage] = useState<PageId>('dashboard')
   const [navigationRevision, setNavigationRevision] = useState(0)
   const [patientTargetId, setPatientTargetId] = useState<string | null>(null)
+  const [patientTreatmentTargetId, setPatientTreatmentTargetId] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
 
   const bootstrap = useCallback(async () => {
@@ -80,12 +82,14 @@ export default function App() {
 
   const navigate = (destination: PageId) => {
     setPatientTargetId(null)
+    setPatientTreatmentTargetId(null)
     setPage(destination)
     setNavigationRevision((current) => current + 1)
   }
 
-  const openPatient = (patientId: string) => {
+  const openPatient = (patientId: string, treatmentId: string | null = null) => {
     setPatientTargetId(patientId)
+    setPatientTreatmentTargetId(treatmentId)
     setPage('patients')
     setNavigationRevision((current) => current + 1)
   }
@@ -93,7 +97,8 @@ export default function App() {
   const pageContent = {
     dashboard: <DashboardPage key={`dashboard-${navigationRevision}`} onNavigate={navigate} onOpenPatient={openPatient} user={boot.session} />,
     appointments: <AppointmentsPage key={`appointments-${navigationRevision}`} user={boot.session} onOpenPatient={openPatient} />,
-    patients: <PatientsPage key={`patients-${navigationRevision}`} user={boot.session} initialPatientId={patientTargetId} />,
+    patients: <PatientsPage key={`patients-${navigationRevision}`} user={boot.session} initialPatientId={patientTargetId} initialTreatmentId={patientTreatmentTargetId} />,
+    payments: <PaymentsPage key={`payments-${navigationRevision}`} user={boot.session} onOpenPatient={openPatient} />,
     archive: <ArchivePage key={`archive-${navigationRevision}`} />,
     audit: <AuditPage key={`audit-${navigationRevision}`} />,
     settings: <SettingsPage key={`settings-${navigationRevision}`} onClinicUpdated={refreshClinic} />

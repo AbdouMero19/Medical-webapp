@@ -15,7 +15,6 @@ import { Modal } from '../../components/ui/Modal'
 import { useToast } from '../../components/ui/Toast'
 import { errorMessage, unwrap } from '../../lib/api'
 import { dateInputValue, formatMoney } from '../../lib/format'
-import { PERMANENT_TOOTH_CODES } from './constants'
 import { DentalChart } from './DentalChart'
 
 type ToothPlan = TreatmentInput['teeth'][number]
@@ -47,7 +46,6 @@ export function TreatmentForm({
   const [procedures, setProcedures] = useState<Procedure[]>([])
   const [doctors, setDoctors] = useState<PublicUser[]>([])
   const [saving, setSaving] = useState(false)
-  const [title, setTitle] = useState('')
   const [doctorId, setDoctorId] = useState(user.role === 'assistant' ? '' : user.id)
   const [diagnosis, setDiagnosis] = useState('')
   const [description, setDescription] = useState('')
@@ -69,7 +67,6 @@ export function TreatmentForm({
       })
     }
     setDoctorId(treatment?.doctorId || (user.role === 'assistant' ? '' : user.id))
-    setTitle(treatment?.title || '')
     setDiagnosis(treatment?.diagnosis || '')
     setDescription(treatment?.description || '')
     setScope(treatment?.scope || 'selected')
@@ -99,15 +96,9 @@ export function TreatmentForm({
   }
 
   const toggleTooth = (code: string) => {
-    setTeeth((current) => current.some((tooth) => tooth.toothCode === code)
-      ? current.filter((tooth) => tooth.toothCode !== code)
-      : [...current, emptyTooth(code)])
-  }
-
-  const selectAllTeeth = () => {
-    setTeeth((current) => PERMANENT_TOOTH_CODES.map(
-      (code) => current.find((tooth) => tooth.toothCode === code) || emptyTooth(code)
-    ))
+    setTeeth((current) => current.length === 1 && current[0].toothCode === code
+      ? []
+      : [current.find((tooth) => tooth.toothCode === code) || emptyTooth(code)])
   }
 
   const chooseGlobalProcedure = (nextProcedureId: string) => {
@@ -129,17 +120,6 @@ export function TreatmentForm({
       : tooth))
   }
 
-  const applyProcedureToAll = (procedureId: string) => {
-    const procedure = procedures.find((item) => item.id === procedureId)
-    if (!procedure) return
-    setTeeth((current) => current.map((tooth) => ({
-      ...tooth,
-      procedureId: procedure.id,
-      procedureName: procedure.name,
-      plannedPriceMinor: procedure.defaultPriceMinor
-    })))
-  }
-
   const updateTooth = (code: string, field: keyof ToothPlan, value: string | number) => {
     setTeeth((current) => current.map((tooth) => tooth.toothCode === code
       ? { ...tooth, [field]: value }
@@ -148,12 +128,12 @@ export function TreatmentForm({
 
   const submit = async (event: FormEvent) => {
     event.preventDefault()
-    if (scope === 'selected' && !teeth.length) {
-      notify('Sélectionnez au moins une dent.', 'error')
+    if (scope === 'selected' && teeth.length !== 1) {
+      notify('Sélectionnez exactement une dent.', 'error')
       return
     }
-    if (scope === 'selected' && teeth.some((tooth) => !tooth.procedureName.trim())) {
-      notify('Sélectionnez un acte pour chaque dent.', 'error')
+    if (scope === 'selected' && !teeth[0]?.procedureName.trim()) {
+      notify('Sélectionnez un acte pour cette dent.', 'error')
       return
     }
     if (scope === 'all' && !procedureName.trim()) {
@@ -166,7 +146,7 @@ export function TreatmentForm({
         id: treatment?.id,
         patientId: patient.id,
         doctorId,
-        title,
+        title: scope === 'all' ? procedureName : teeth[0]?.procedureName || '',
         diagnosis,
         description,
         scope,
@@ -192,7 +172,7 @@ export function TreatmentForm({
       open={open}
       onClose={onClose}
       title={treatment ? 'Modifier le traitement' : 'Nouveau traitement'}
-      description={`${patient.firstName} ${patient.lastName} · plan clinique par dent`}
+      description={`${patient.firstName} ${patient.lastName} · un acte pour une dent ou un traitement global`}
       size="xl"
       footer={
         <>
@@ -206,9 +186,6 @@ export function TreatmentForm({
         <div className="form-section">
           <span className="form-section__title">Informations du traitement</span>
           <div className="form-grid form-grid--2">
-            <Field label="Titre" required>
-              <Input value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Ex. Réhabilitation secteur supérieur" required />
-            </Field>
             <Field label="Date de début" required>
               <Input type="date" value={startedAt} onChange={(event) => setStartedAt(event.target.value)} required />
             </Field>
@@ -235,7 +212,7 @@ export function TreatmentForm({
           <span className="form-section__title">Portée du traitement</span>
           <div className="scope-selector">
             <button type="button" className={scope === 'selected' ? 'is-active' : ''} onClick={() => changeScope('selected')}>
-              Dents sélectionnées <small>Choisir une ou plusieurs dents précises</small>
+              Une dent <small>Un acte appliqué à une seule dent précise</small>
             </button>
             <button type="button" className={scope === 'all' ? 'is-active' : ''} onClick={() => changeScope('all')}>
               Traitement global <small>Un seul acte et un seul prix pour toutes les dents</small>
@@ -244,10 +221,9 @@ export function TreatmentForm({
           {scope === 'selected' && (
             <>
               <div className="tooth-selection-actions">
-                <span>{teeth.length} dent(s) sélectionnée(s)</span>
+                <span>{teeth.length ? `Dent ${teeth[0].toothCode} sélectionnée` : 'Aucune dent sélectionnée'}</span>
                 <div>
-                  <button type="button" onClick={selectAllTeeth}>Sélectionner toutes</button>
-                  <button type="button" onClick={() => setTeeth([])} disabled={!teeth.length}>Tout désélectionner</button>
+                  <button type="button" onClick={() => setTeeth([])} disabled={!teeth.length}>Désélectionner</button>
                 </div>
               </div>
               <DentalChart selectedCodes={selectedCodes} onToggle={toggleTooth} />
@@ -275,13 +251,7 @@ export function TreatmentForm({
 
         {scope === 'selected' && !!teeth.length && (
           <div className="form-section">
-            <div className="treatment-procedure-heading">
-              <span className="form-section__title">Acte prévu pour chaque dent</span>
-              <Select value="" onChange={(event) => applyProcedureToAll(event.target.value)}>
-                <option value="">Appliquer un même acte à toutes…</option>
-                {procedures.map((procedure) => <option key={procedure.id} value={procedure.id}>{procedure.name}</option>)}
-              </Select>
-            </div>
+            <span className="form-section__title">Acte prévu pour la dent</span>
             <div className="treatment-tooth-plans">
               {teeth.map((tooth) => (
                 <div className="treatment-tooth-plan" key={tooth.toothCode}>

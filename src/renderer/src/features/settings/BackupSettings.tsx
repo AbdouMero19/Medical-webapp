@@ -25,7 +25,7 @@ export function BackupSettings() {
   const [records, setRecords] = useState<BackupRecord[]>([])
   const [action, setAction] = useState<SecretAction>(null)
   const [folder, setFolder] = useState('')
-  const [passphrase, setPassphrase] = useState('')
+  const [password, setPassword] = useState('')
   const [working, setWorking] = useState(false)
 
   const load = useCallback(async () => {
@@ -71,20 +71,20 @@ export function BackupSettings() {
     try {
       setWorking(true)
       if (action === 'configure') {
-        unwrap(await window.clinic.configureBackup({ folder, passphrase }))
+        unwrap(await window.clinic.configureBackup({ folder, password }))
         notify('Sauvegarde configurée et première copie vérifiée.')
         setAction(null)
-        setPassphrase('')
+        setPassword('')
         await load()
       } else if (action === 'export') {
-        const record = unwrap(await window.clinic.exportBackup(passphrase))
+        const record = unwrap(await window.clinic.exportBackup(password))
         if (record?.status === 'failed') throw new Error(record.errorMessage || 'Échec de l’export.')
         if (record) notify('Export complet créé.')
         setAction(null)
-        setPassphrase('')
+        setPassword('')
         await load()
       } else {
-        const result = unwrap(await window.clinic.restoreBackup({ passphrase }))
+        const result = unwrap(await window.clinic.restoreBackup({ password }))
         if (result.restored) {
           notify('Restauration terminée. Reconnexion nécessaire.')
           window.setTimeout(() => window.location.reload(), 700)
@@ -133,7 +133,7 @@ export function BackupSettings() {
             variant="secondary"
             size="sm"
             onClick={() => {
-              setPassphrase('')
+              setPassword('')
               setAction('configure')
             }}
           >
@@ -142,12 +142,12 @@ export function BackupSettings() {
         </article>
 
         <div className="backup-actions">
-          <button onClick={() => { setPassphrase(''); setAction('export') }}>
+          <button onClick={() => { setPassword(''); setAction('export') }}>
             <span><Download size={19} /></span>
             <strong>Exporter le cabinet</strong>
             <small>Pour changer d’ordinateur</small>
           </button>
-          <button onClick={() => { setPassphrase(''); setAction('restore') }}>
+          <button onClick={() => { setPassword(''); setAction('restore') }}>
             <span><Upload size={19} /></span>
             <strong>Restaurer une copie</strong>
             <small>Remplace les données actuelles</small>
@@ -158,10 +158,10 @@ export function BackupSettings() {
       <div className="security-note-card">
         <ShieldCheck size={19} />
         <div>
-          <strong>Le mot de passe de récupération est indispensable</strong>
+          <strong>Aucune clé de récupération séparée</strong>
           <span>
-            Conservez-le séparément de l’ordinateur. Sans ce mot de passe, une sauvegarde
-            chiffrée ne peut pas être ouverte.
+            Les actions de sauvegarde utilisent le mot de passe de connexion du chef docteur actuellement connecté.
+            Ce mot de passe sera nécessaire pour ouvrir la copie sur un autre ordinateur.
           </span>
         </div>
       </div>
@@ -228,16 +228,14 @@ export function BackupSettings() {
             </Field>
           )}
           <Field
-            label="Mot de passe de récupération"
-            hint={action === 'configure' || action === 'export'
-              ? 'Au moins 4 caractères ou chiffres. Notez-le dans un lieu sûr.'
-              : 'Le mot de passe utilisé lors de la création de la copie.'}
+            label="Votre mot de passe de connexion"
+            hint="Confirmez le mot de passe du chef docteur actuellement connecté."
             required
           >
             <Input
               type="password"
-              value={passphrase}
-              onChange={(event) => setPassphrase(event.target.value)}
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
               minLength={4}
               autoFocus
               required

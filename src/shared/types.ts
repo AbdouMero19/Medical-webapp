@@ -131,6 +131,20 @@ export interface PaymentAllocation {
   treatmentTitle: string | null
   toothCode: string | null
   amountMinor: number
+  treatmentBalanceMinor: number | null
+}
+
+export interface PaymentHistoryItem extends Payment {
+  patientId: string
+  patientName: string
+  patientNumber: string
+}
+
+export interface PaymentsOverview {
+  estimatedTotalMinor: number
+  paidTotalMinor: number
+  remainingTotalMinor: number
+  payments: PaymentHistoryItem[]
 }
 
 export interface Charge {
@@ -362,7 +376,7 @@ export interface TreatmentInput {
   id?: string
   patientId: string
   doctorId?: string
-  title: string
+  title?: string
   diagnosis: string
   description?: string
   scope: TreatmentScope
@@ -437,7 +451,7 @@ export interface ClinicApi {
       amountMinor: number
     }>
   }) => Promise<ApiResult<{ id: string; receiptNumber: string }>>
-  voidPayment: (input: { id: string; reason: string }) => Promise<ApiResult>
+  getPaymentHistory: (input?: { doctorId?: string | null }) => Promise<ApiResult<PaymentsOverview>>
   listProcedures: (includeArchived?: boolean) => Promise<ApiResult<Procedure[]>>
   saveProcedure: (input: {
     id?: string
@@ -458,11 +472,12 @@ export interface ClinicApi {
     role: Role
   }) => Promise<ApiResult<{ id: string }>>
   toggleUser: (input: { id: string; isActive: boolean }) => Promise<ApiResult>
+  changeUserPassword: (input: { id: string; newPassword: string }) => Promise<ApiResult>
   listAudit: (input?: { query?: string; limit?: number }) => Promise<ApiResult<AuditEvent[]>>
   chooseBackupFolder: () => Promise<ApiResult<string | null>>
-  configureBackup: (input: { folder: string; passphrase: string }) => Promise<ApiResult>
+  configureBackup: (input: { folder: string; password: string }) => Promise<ApiResult>
   createBackup: () => Promise<ApiResult<BackupRecord>>
-  exportBackup: (passphrase: string) => Promise<ApiResult<BackupRecord | null>>
-  restoreBackup: (input: { passphrase: string }) => Promise<ApiResult<{ restored: boolean }>>
+  exportBackup: (password: string) => Promise<ApiResult<BackupRecord | null>>
+  restoreBackup: (input: { password: string }) => Promise<ApiResult<{ restored: boolean }>>
   listBackups: () => Promise<ApiResult<BackupRecord[]>>
 }

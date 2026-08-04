@@ -9,13 +9,14 @@ import {
   Settings,
   ShieldCheck,
   Stethoscope,
-  UsersRound
+  UsersRound,
+  WalletCards
 } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import type { ClinicSettings, SessionUser } from '../../../../shared/types'
 import { roleLabel } from '../../lib/roles'
 
-export type PageId = 'dashboard' | 'appointments' | 'patients' | 'archive' | 'audit' | 'settings'
+export type PageId = 'dashboard' | 'appointments' | 'patients' | 'payments' | 'archive' | 'audit' | 'settings'
 
 interface AppShellProps {
   page: PageId
@@ -31,10 +32,12 @@ const primaryNavigation: Array<{
   label: string
   icon: typeof LayoutDashboard
   chiefOnly?: boolean
+  clinicalOnly?: boolean
 }> = [
   { id: 'dashboard', label: 'Vue d’ensemble', icon: LayoutDashboard },
   { id: 'appointments', label: 'Calendrier', icon: CalendarDays },
   { id: 'patients', label: 'Patients', icon: UsersRound },
+  { id: 'payments', label: 'Paiements', icon: WalletCards, clinicalOnly: true },
   { id: 'archive', label: 'Archives', icon: Archive, chiefOnly: true },
   { id: 'audit', label: 'Journal d’activité', icon: ShieldCheck }
 ]
@@ -82,6 +85,7 @@ export function AppShell({
           {primaryNavigation
             .filter((item) => {
               if (item.chiefOnly) return user.role === 'chief_doctor'
+              if (item.clinicalOnly) return user.role !== 'assistant'
               return true
             })
             .map((item) => (

@@ -15,6 +15,7 @@ import {
   type PatientInput,
   type PatientSummary,
   type Payment,
+  type PaymentsOverview,
   type Procedure,
   type Role,
   type SessionUser,
@@ -197,6 +198,13 @@ export class ClinicDatabase {
       displayName: row.display_name,
       role: row.role
     }
+  }
+
+  verifyUserPassword(userId: string, password: string): boolean {
+    const row = this.requireDb().prepare(`
+      SELECT password_hash, is_active FROM users WHERE id = ?
+    `).get(userId) as Row | undefined
+    return Boolean(row?.is_active && verifyPassword(password, row.password_hash))
   }
 
   getSettings(): ClinicSettings {
@@ -701,9 +709,13 @@ export class ClinicDatabase {
     if (input.scope === 'all' && !cleanText(input.procedureName)) {
       throw new Error('Sélectionnez un acte pour le traitement global.')
     }
-    if (input.scope === 'selected' && !input.teeth.length) {
-      throw new Error('Sélectionnez au moins une dent.')
+    if (input.scope === 'selected' && input.teeth.length !== 1) {
+      throw new Error('Sélectionnez exactement une dent pour ce traitement.')
     }
+    const derivedTitle = input.scope === 'all'
+      ? cleanText(input.procedureName)
+      : cleanText(input.teeth[0]?.procedureName)
+    if (!derivedTitle) throw new Error('Sélectionnez un acte pour ce traitement.')
 
     const timestamp = nowIso()
     const doctorId = existing
@@ -726,7 +738,7 @@ export class ClinicDatabase {
           WHERE id = ?
         `).run(
           doctorId,
-          cleanText(input.title),
+          derivedTitle,
           cleanText(input.diagnosis),
           cleanText(input.description),
           input.scope,
@@ -749,7 +761,7 @@ export class ClinicDatabase {
           id,
           input.patientId,
           doctorId,
-          cleanText(input.title),
+          derivedTitle,
           cleanText(input.diagnosis),
           cleanText(input.description),
           input.scope,
@@ -1234,6 +1246,9 @@ export class ClinicDatabase {
     const db = this.requireDb()
     const doctorId = this.resolveDoctor(actor, requestedDoctorId)
     const amount = Math.round(amountMinor)
+    if (allocations.some((allocation) => Boolean(allocation.toothCode))) {
+      throw new Error('Les paiements doivent être affectés au traitement, pas à une dent.')
+    }
     if (amount <= 0) throw new Error('Le montant doit être supérieur à zéro.')
     const doctorFinancials = db.prepare(`
       SELECT
@@ -1387,20 +1402,115 @@ export class ClinicDatabase {
     return { id, receiptNumber }
   }
 
-  voidPayment(id: string, reason: string, actor: SessionUser): void {
-    if (!cleanText(reason)) throw new Error('Le motif d’annulation est obligatoire.')
-    const db = this.requireDb()
-    const payment = db.prepare('SELECT doctor_id FROM payments WHERE id = ?').get(id) as Row | undefined
-    if (!payment) throw new Error('Paiement introuvable.')
-    if (actor.role === 'doctor' && payment.doctor_id !== actor.id) {
-      throw new Error('Vous ne pouvez annuler que vos propres paiements.')
+  getPaymentHistory(actor: SessionUser, requestedDoctorId?: string | null): PaymentsOverview {
+    if (!['chief_doctor', 'doctor'].includes(actor.role)) {
+      throw new Error('Accès réservé aux docteurs.')
     }
-    const result = db.prepare(`
-      UPDATE payments SET voided_at = ?, voided_by = ?, void_reason = ?
-      WHERE id = ? AND voided_at IS NULL
-    `).run(nowIso(), actor.id, cleanText(reason), id)
-    if (!result.changes) throw new Error('Paiement introuvable ou déjà annulé.')
-    this.audit(actor.id, 'payment.void', 'payment', id, { reason: cleanText(reason) })
+    const db = this.requireDb()
+    const doctorId = actor.role === 'doctor' ? actor.id : requestedDoctorId || null
+    if (doctorId) {
+      const doctor = db.prepare(`
+        SELECT id FROM users
+        WHERE id = ? AND role IN ('chief_doctor', 'doctor')
+      `).get(doctorId)
+      if (!doctor) throw new Error('Docteur introuvable.')
+    }
+
+    const estimated = db.prepare(`
+      SELECT COALESCE(SUM(
+        CASE
+          WHEN t.scope = 'all' THEN t.planned_price_minor
+          ELSE COALESCE((
+            SELECT SUM(tt.planned_price_minor)
+            FROM treatment_teeth tt
+            WHERE tt.treatment_id = t.id
+          ), 0)
+        END
+      ), 0) AS total
+      FROM treatments t
+      WHERE t.status <> 'cancelled' AND (? IS NULL OR t.doctor_id = ?)
+    `).get(doctorId, doctorId) as Row
+    const charged = db.prepare(`
+      SELECT COALESCE(SUM(c.amount_minor), 0) AS total
+      FROM charges c
+      LEFT JOIN treatments t ON t.id = c.treatment_id
+      LEFT JOIN visits v ON v.id = c.visit_id
+      WHERE c.voided_at IS NULL
+        AND (? IS NULL OR COALESCE(t.doctor_id, v.doctor_id) = ?)
+    `).get(doctorId, doctorId) as Row
+    const paid = db.prepare(`
+      SELECT COALESCE(SUM(p.amount_minor), 0) AS total
+      FROM payments p
+      WHERE p.voided_at IS NULL AND (? IS NULL OR p.doctor_id = ?)
+    `).get(doctorId, doctorId) as Row
+    const rows = db.prepare(`
+      SELECT
+        p.*,
+        patient.first_name || ' ' || patient.last_name AS patient_name,
+        patient.patient_number,
+        creator.display_name AS created_by_name,
+        doctor.display_name AS doctor_name
+      FROM payments p
+      JOIN patients patient ON patient.id = p.patient_id
+      LEFT JOIN users creator ON creator.id = p.created_by
+      JOIN users doctor ON doctor.id = p.doctor_id
+      WHERE (? IS NULL OR p.doctor_id = ?)
+      ORDER BY p.paid_at DESC, p.created_at DESC
+    `).all(doctorId, doctorId) as Row[]
+    const allocationStatement = db.prepare(`
+      SELECT
+        pa.*,
+        t.title AS treatment_title,
+        CASE WHEN t.id IS NULL THEN NULL ELSE MAX(0,
+          COALESCE((
+            SELECT SUM(c.amount_minor)
+            FROM charges c
+            WHERE c.treatment_id = t.id AND c.voided_at IS NULL
+          ), 0) - COALESCE((
+            SELECT SUM(other.amount_minor)
+            FROM payment_allocations other
+            JOIN payments paid ON paid.id = other.payment_id
+            WHERE other.treatment_id = t.id AND paid.voided_at IS NULL
+          ), 0)
+        ) END AS treatment_balance_minor
+      FROM payment_allocations pa
+      LEFT JOIN treatments t ON t.id = pa.treatment_id
+      WHERE pa.payment_id = ?
+      ORDER BY pa.id
+    `)
+
+    const paidTotalMinor = Number(paid.total || 0)
+    const chargedTotalMinor = Number(charged.total || 0)
+    return {
+      estimatedTotalMinor: Number(estimated.total || 0),
+      paidTotalMinor,
+      remainingTotalMinor: Math.max(0, chargedTotalMinor - paidTotalMinor),
+      payments: rows.map((row) => ({
+        id: row.id,
+        patientId: row.patient_id,
+        patientName: row.patient_name,
+        patientNumber: row.patient_number,
+        doctorId: row.doctor_id,
+        doctorName: row.doctor_name,
+        amountMinor: Number(row.amount_minor),
+        paidAt: row.paid_at,
+        note: row.note,
+        receiptNumber: row.receipt_number,
+        voidedAt: row.voided_at,
+        voidReason: row.void_reason,
+        createdByName: row.created_by_name || '—',
+        allocations: (allocationStatement.all(row.id) as Row[]).map((allocation) => ({
+          id: allocation.id,
+          treatmentId: allocation.treatment_id || null,
+          treatmentTitle: allocation.treatment_title || null,
+          toothCode: allocation.tooth_code || null,
+          amountMinor: Number(allocation.amount_minor),
+          treatmentBalanceMinor: allocation.treatment_balance_minor === null
+            ? null
+            : Number(allocation.treatment_balance_minor)
+        }))
+      }))
+    }
   }
 
   listProcedures(includeArchived = false): Procedure[] {
@@ -1540,6 +1650,14 @@ export class ClinicDatabase {
     `).run(isActive ? 1 : 0, nowIso(), id)
     if (!result.changes) throw new Error('Compte introuvable.')
     this.audit(actorId, isActive ? 'user.enable' : 'user.disable', 'user', id, {})
+  }
+
+  changeUserPassword(id: string, newPassword: string, actorId: string): void {
+    const result = this.requireDb().prepare(`
+      UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?
+    `).run(hashPassword(newPassword), nowIso(), id)
+    if (!result.changes) throw new Error('Compte introuvable.')
+    this.audit(actorId, 'user.password_change', 'user', id, {})
   }
 
   dashboard(actor: SessionUser): DashboardData {
@@ -1980,7 +2098,8 @@ export class ClinicDatabase {
         treatmentId: allocation.treatment_id || null,
         treatmentTitle: allocation.treatment_title || null,
         toothCode: allocation.tooth_code || null,
-        amountMinor: Number(allocation.amount_minor)
+        amountMinor: Number(allocation.amount_minor),
+        treatmentBalanceMinor: null
       }))
     }))
   }

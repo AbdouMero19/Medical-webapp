@@ -1798,6 +1798,68 @@ select option {
   border-color: var(--brand);
 }
 
+.appointment-patient-search {
+  position: relative;
+}
+
+.appointment-patient-search__input { position: relative; }
+.appointment-patient-search__input > svg {
+  position: absolute;
+  top: 50%;
+  left: 12px;
+  z-index: 1;
+  color: var(--muted);
+  pointer-events: none;
+  transform: translateY(-50%);
+}
+.appointment-patient-search__input .input { padding-left: 38px; }
+
+.appointment-patient-search__results {
+  position: absolute;
+  top: calc(100% + 5px);
+  right: 0;
+  left: 0;
+  z-index: 80;
+  max-height: 245px;
+  padding: 6px;
+  overflow-y: auto;
+  background: white;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  box-shadow: 0 14px 35px rgba(22, 55, 46, 0.16);
+}
+
+.appointment-patient-search__results > span {
+  display: block;
+  padding: 5px 7px 7px;
+  color: var(--muted);
+  font-size: 9px;
+  font-weight: 700;
+}
+
+.appointment-patient-search__results button {
+  display: flex;
+  align-items: flex-start;
+  flex-direction: column;
+  gap: 3px;
+  width: 100%;
+  padding: 9px 10px;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-radius: 7px;
+  cursor: pointer;
+}
+
+.appointment-patient-search__results button:hover,
+.appointment-patient-search__results button[aria-selected="true"] {
+  background: var(--brand-soft);
+}
+
+.appointment-patient-search__results strong { font-size: 10px; }
+.appointment-patient-search__results small { color: var(--muted); font-size: 9px; }
+.appointment-patient-search__results p { padding: 13px 10px; color: var(--muted); font-size: 9px; text-align: center; }
+
 .patient-mode__options button.is-active {
   color: var(--brand);
   background: var(--brand-soft);
@@ -3550,6 +3612,12 @@ select option {
   border-color: transparent;
   box-shadow: none;
 }
+
+.dental-tooth.is-focused {
+  z-index: 2;
+  border-color: var(--brand);
+  box-shadow: 0 0 0 2px rgba(47, 126, 104, 0.16);
+}
 .dental-tooth > i {
   position: absolute;
   top: 4px;
@@ -3641,6 +3709,80 @@ select option {
 
 .treatment-tooth-plan > strong { color: var(--brand); font-size: 9px; }
 
+.general-plan__count {
+  padding: 5px 8px;
+  color: var(--brand);
+  font-size: 8px;
+  font-weight: 800;
+  background: var(--brand-soft);
+  border-radius: 999px;
+}
+
+.general-plan__layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(290px, 0.65fr);
+  gap: 14px;
+  padding: 16px;
+}
+
+.general-plan__chart { min-width: 0; }
+
+.general-plan__legend {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+  color: var(--brand-dark);
+  font-size: 8px;
+  font-weight: 700;
+}
+
+.general-plan__legend span { display: flex; align-items: center; gap: 5px; }
+.general-plan__legend span i { width: 8px; height: 8px; background: var(--brand); border-radius: 50%; }
+.general-plan__legend small { color: var(--muted); font-size: 7px; font-weight: 500; }
+
+.general-plan__history {
+  display: grid;
+  align-content: start;
+  gap: 15px;
+  min-width: 0;
+}
+
+.general-plan__history section { display: grid; gap: 6px; }
+.general-plan__history h3 { display: flex; align-items: center; gap: 6px; font-size: 9px; }
+
+.general-plan__global-card,
+.general-plan__treatment-card {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px;
+  color: var(--text);
+  text-align: left;
+  background: #fbfcfb;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font: inherit;
+  cursor: pointer;
+}
+
+.general-plan__global-card:hover,
+.general-plan__treatment-card:hover { background: var(--brand-soft); border-color: #bdd7ce; }
+.general-plan__global-card > span:first-child { display: grid; place-items: center; width: 29px; height: 29px; color: var(--brand); background: var(--brand-soft); border-radius: 8px; }
+.general-plan__global-card > div,
+.general-plan__treatment-card > span { display: flex; min-width: 0; flex-direction: column; }
+.general-plan__global-card strong,
+.general-plan__treatment-card strong { overflow: hidden; font-size: 8px; text-overflow: ellipsis; white-space: nowrap; }
+.general-plan__global-card small,
+.general-plan__treatment-card small { margin-top: 3px; color: var(--muted); font-size: 7px; }
+.general-plan__global-card > div:last-child { align-items: flex-end; }
+.general-plan__global-card em,
+.general-plan__treatment-card em { padding: 3px 5px; color: var(--brand-dark); font-size: 6px; font-weight: 800; font-style: normal; background: var(--brand-soft); border-radius: 999px; white-space: nowrap; }
+.general-plan__tooth-code { display: grid !important; place-items: center; width: 30px; height: 30px; color: white; font-size: 9px; font-weight: 800; background: var(--brand); border-radius: 9px; }
+
 .progress-form {
   grid-template-columns: minmax(0, 1.2fr) minmax(300px, 0.8fr);
   align-items: start;
@@ -3704,6 +3846,32 @@ select option {
 }
 
 .progress-tooth-updates strong { color: var(--brand); font-size: 8px; }
+
+.progress-tooth-summary {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 11px;
+  padding: 11px 13px;
+  background: var(--brand-soft);
+  border: 1px solid #c8e0d7;
+  border-radius: 10px;
+}
+
+.progress-tooth-summary > span {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 54px;
+  background: white;
+  border-radius: 8px;
+}
+
+.progress-tooth-summary .tooth-icon { width: 31px; height: 48px; }
+.progress-tooth-summary > div { display: flex; flex-direction: column; gap: 4px; }
+.progress-tooth-summary strong { color: var(--brand-dark); font-size: 10px; }
+.progress-tooth-summary small { color: var(--muted); font-size: 8px; }
+.progress-tooth-summary em { padding: 5px 8px; color: var(--brand); font-size: 7px; font-weight: 800; font-style: normal; background: white; border-radius: 999px; }
 
 .treatments-panel {
   min-height: 460px;
@@ -4483,6 +4651,7 @@ select option {
 .settings-row > div { display: flex; flex-direction: column; gap: 3px; }
 .settings-row > div strong, .settings-row > strong { font-size: 10px; }
 .settings-row span { color: var(--muted); font-size: 8px; }
+.settings-row > .settings-row__actions { flex-direction: row; gap: 5px; }
 
 .code-chip {
   display: grid;
@@ -4622,6 +4791,222 @@ select option {
   gap: 7px;
 }
 
+/* Payments */
+
+.payments-readonly-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 10px;
+  color: var(--brand-dark);
+  font-size: 9px;
+  font-weight: 800;
+  background: var(--brand-soft);
+  border-radius: 999px;
+}
+
+.payments-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 13px;
+  margin-bottom: 16px;
+}
+
+.payments-summary-card {
+  display: grid;
+  grid-template-columns: 45px minmax(0, 1fr);
+  align-items: center;
+  gap: 13px;
+  min-height: 105px;
+  padding: 17px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-sm);
+}
+
+.payments-summary-card > span {
+  display: grid;
+  place-items: center;
+  width: 43px;
+  height: 43px;
+  border-radius: 12px;
+}
+
+.payments-summary-card > div { display: flex; min-width: 0; flex-direction: column; gap: 5px; }
+.payments-summary-card small { color: var(--muted); font-size: 9px; font-weight: 700; }
+.payments-summary-card strong { overflow: hidden; font: 700 19px "Manrope"; text-overflow: ellipsis; white-space: nowrap; }
+.payments-summary-card--paid > span { color: #287b55; background: #e1f3e9; }
+.payments-summary-card--paid strong { color: #287b55; }
+.payments-summary-card--due > span { color: var(--danger); background: var(--danger-soft); }
+.payments-summary-card--due strong { color: var(--danger); }
+.payments-summary-card--estimated > span { color: var(--blue); background: var(--blue-soft); }
+.payments-summary-card--estimated strong { color: #3d668d; }
+
+.payments-toolbar .select { width: 220px; }
+
+.payments-history-panel { overflow: hidden; }
+
+.payments-history-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 15px;
+  padding: 17px 19px;
+  border-bottom: 1px solid var(--line);
+}
+
+.payments-history-header h2 { font-size: 14px; }
+.payments-history-header p { margin-top: 3px; color: var(--muted); font-size: 9px; }
+.payments-history-header > svg { color: var(--brand); }
+
+.payments-table-head,
+.payment-history-row {
+  display: grid;
+  grid-template-columns: 115px minmax(150px, 1.1fr) minmax(125px, 0.85fr) minmax(170px, 1.25fr) minmax(120px, 0.85fr) 110px;
+  align-items: center;
+  gap: 10px;
+}
+
+.payments-table-head {
+  min-height: 34px;
+  padding: 0 18px;
+  color: var(--muted);
+  font-size: 7px;
+  font-weight: 800;
+  background: var(--surface-muted);
+  text-transform: uppercase;
+}
+
+.payments-history-list { padding: 0 18px; }
+
+.payment-history-row {
+  min-height: 63px;
+  border-bottom: 1px solid var(--line);
+}
+
+.payment-history-row:last-child { border-bottom: 0; }
+.payment-history-row > span { display: flex; min-width: 0; flex-direction: column; gap: 3px; }
+.payment-history-row strong { overflow: hidden; font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
+.payment-history-row small { overflow: hidden; color: var(--muted); font-size: 7px; text-overflow: ellipsis; white-space: nowrap; }
+.payment-history-link {
+  overflow: hidden;
+  width: fit-content;
+  max-width: 100%;
+  padding: 0;
+  color: var(--text);
+  font: inherit;
+  font-size: 9px;
+  font-weight: 800;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.payment-history-link:hover { color: var(--brand); text-decoration: underline; }
+.payment-history-link:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; border-radius: 3px; }
+.payment-history-treatments { gap: 5px !important; }
+.payment-history-treatments > span { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.payment-history-treatments > span .payment-history-link { flex: 0 1 auto; }
+
+.treatment-payment-indicator {
+  flex: none;
+  padding: 3px 5px;
+  color: var(--danger);
+  font-size: 6px;
+  font-weight: 800;
+  font-style: normal;
+  background: var(--danger-soft);
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.payment-history-row__amount { align-items: flex-end; }
+.payment-history-row__amount strong { color: #287b55; font-size: 10px; }
+.payment-history-row.is-legacy-void { opacity: 0.55; }
+.payment-history-row.is-legacy-void .payment-history-row__amount strong { color: var(--danger); text-decoration: line-through; }
+
+.payments-history-panel > .pagination { margin: 0 18px 16px; }
+
+/* Readability refinements for compact metadata */
+
+.schedule-row__time span,
+.appointment-card__time span,
+.appointment-card__main > div span,
+.appointment-card__main small,
+.patient-mode__options button small,
+.appointment-board__hours,
+.time-calendar__timezone,
+.time-calendar__header button span,
+.data-table__head,
+.audit-table-header,
+.payments-table-head {
+  font-size: 9px;
+}
+
+.schedule-row__quick-time label,
+.appointment-card__quick-time label,
+.week-day__header span,
+.week-day__appointments::after,
+.week-day__add,
+.appointment-card--week .appointment-card__main p,
+.appointment-card--week .row-select,
+.calendar-event--month > strong,
+.info-item span,
+.ledger-row span,
+.ledger-row small,
+.treatment-card__summary p,
+.treatment-card__progress,
+.pagination,
+.pagination strong,
+.follow-up-toggle small,
+.audit-row__main span,
+.settings-nav small,
+.settings-row span,
+.backup-actions small,
+.security-note-card span,
+.backup-history span {
+  font-size: 9px;
+}
+
+.schedule-row__quick-time select { font-size: 10px; }
+.week-day__header small,
+.appointment-card--week .appointment-card__time span,
+.appointment-card--week .appointment-card__main small,
+.time-calendar__header button small,
+.month-day__header span,
+.calendar-event--month .calendar-event__time,
+.calendar-event--month > small,
+.care-team-list small,
+.general-plan__legend small,
+.general-plan__global-card small,
+.general-plan__treatment-card small,
+.general-plan__global-card em,
+.general-plan__treatment-card em,
+.progress-tooth-summary em,
+.treatment-status,
+.treatment-card__amount span,
+.treatment-clinical-summary > div > span,
+.treatment-finance-strip small,
+.treatment-tooth > div small,
+.treatment-progress-entry small,
+.payment-allocation-chips span,
+.follow-up-selected-slot small,
+.payment-history-row small,
+.treatment-payment-indicator {
+  font-size: 8px;
+}
+
+.appointment-card--week .status-badge { font-size: 8px; }
+.general-plan__global-card strong,
+.general-plan__treatment-card strong,
+.treatment-tooth > div span,
+.treatment-progress-entry > span,
+.treatment-progress-entry strong { font-size: 9px; }
+
 @media (max-width: 1250px) {
   .metric-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -4647,6 +5032,14 @@ select option {
     flex-wrap: wrap;
     justify-content: flex-end;
   }
+
+  .payments-table-head,
+  .payment-history-row {
+    grid-template-columns: 105px minmax(135px, 1.1fr) minmax(115px, 0.8fr) minmax(145px, 1fr) 100px;
+  }
+
+  .payments-table-head > span:nth-child(5),
+  .payment-history-row > span:nth-child(5) { display: none; }
 }
 
 @media (max-width: 1050px) {

@@ -29,11 +29,13 @@ const PAGE_SIZE = 6
 export function TreatmentPanel({
   patient,
   user,
-  onReload
+  onReload,
+  focusedTreatmentId = null
 }: {
   patient: PatientDetail
   user: SessionUser
   onReload: () => void
+  focusedTreatmentId?: string | null
 }) {
   const [formOpen, setFormOpen] = useState(false)
   const [editing, setEditing] = useState<Treatment | null>(null)
@@ -42,7 +44,8 @@ export function TreatmentPanel({
   const [paymentFilter, setPaymentFilter] = useState<PaymentFilter>('all')
   const [page, setPage] = useState(1)
   const [expandedId, setExpandedId] = useState<string | null>(
-    patient.treatments.find((treatment) => !['completed', 'cancelled'].includes(treatment.status))?.id
+    focusedTreatmentId
+      || patient.treatments.find((treatment) => !['completed', 'cancelled'].includes(treatment.status))?.id
       || patient.treatments[0]?.id
       || null
   )
@@ -64,6 +67,17 @@ export function TreatmentPanel({
   useEffect(() => {
     setPage(1)
   }, [paymentFilter, statusFilter])
+
+  useEffect(() => {
+    if (!focusedTreatmentId) return
+    const orderedTreatments = [...patient.treatments]
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    const targetIndex = orderedTreatments.findIndex((treatment) => treatment.id === focusedTreatmentId)
+    setStatusFilter('all')
+    setPaymentFilter('all')
+    setExpandedId(focusedTreatmentId)
+    setPage(targetIndex >= 0 ? Math.floor(targetIndex / PAGE_SIZE) + 1 : 1)
+  }, [focusedTreatmentId, patient.treatments])
 
   useEffect(() => {
     const lastPage = Math.max(1, Math.ceil(filteredTreatments.length / PAGE_SIZE))
@@ -105,11 +119,16 @@ export function TreatmentPanel({
             {visibleTreatments.map((treatment) => {
               const expanded = expandedId === treatment.id
               const progressCount = treatment.teeth.filter((tooth) => tooth.status === 'completed').length
+              const primaryTooth = treatment.teeth[0]
               const progressPercent = treatment.scope === 'all'
                 ? treatment.status === 'completed' ? 100 : treatment.status === 'planned' ? 0 : 50
                 : treatment.teeth.length ? progressCount / treatment.teeth.length * 100 : 0
               return (
-                <article className={`treatment-card ${expanded ? 'is-expanded' : ''}`} key={treatment.id}>
+                <article
+                  className={`treatment-card ${expanded ? 'is-expanded' : ''}`}
+                  data-treatment-id={treatment.id}
+                  key={treatment.id}
+                >
                   <button className="treatment-card__summary" onClick={() => setExpandedId(expanded ? null : treatment.id)}>
                     <span className="treatment-card__icon"><Stethoscope size={18} /></span>
                     <div>
@@ -118,7 +137,11 @@ export function TreatmentPanel({
                       <p>Dr. {treatment.doctorName} · début {formatDate(treatment.startedAt)}</p>
                     </div>
                     <div className="treatment-card__progress">
-                      <span>{treatment.scope === 'all' ? 'Traitement global' : `${progressCount}/${treatment.teeth.length} dents terminées`}</span>
+                      <span>{treatment.scope === 'all'
+                        ? 'Traitement global'
+                        : treatment.teeth.length === 1
+                          ? `Dent ${primaryTooth.toothCode} · ${treatmentToothStatusLabels[primaryTooth.status]}`
+                          : `${progressCount}/${treatment.teeth.length} dents terminées · historique`}</span>
                       <i><b style={{ width: `${progressPercent}%` }} /></i>
                     </div>
                     <div className="treatment-card__amount"><span>Reste à payer</span><strong>{formatMoney(treatment.balanceMinor)}</strong></div>
@@ -135,7 +158,7 @@ export function TreatmentPanel({
                         <div className="treatment-finance-strip">
                           <span><small>Estimation</small><strong>{formatMoney(treatment.estimatedTotalMinor)}</strong></span>
                           <span><small>Facturé</small><strong>{formatMoney(treatment.chargedMinor)}</strong></span>
-                          <span><small>Payé par dent / traitement</small><strong>{formatMoney(treatment.paidMinor)}</strong></span>
+                          <span><small>Payé pour le traitement</small><strong>{formatMoney(treatment.paidMinor)}</strong></span>
                           <span><small>Reste à payer</small><strong>{formatMoney(treatment.balanceMinor)}</strong></span>
                         </div>
                       </div>
@@ -144,7 +167,7 @@ export function TreatmentPanel({
                           <div className={`treatment-tooth treatment-tooth--${tooth.status}`} key={tooth.id}>
                             <span className="treatment-tooth__visual"><ToothIcon code={tooth.toothCode} selected={tooth.status === 'completed'} /></span>
                             <div><span>{tooth.procedureName}</span><small>{treatmentToothStatusLabels[tooth.status]}</small></div>
-                            <div className="treatment-tooth__money"><span>{formatMoney(tooth.chargedMinor)}</span><small>reste {formatMoney(tooth.balanceMinor)}</small></div>
+                            <div className="treatment-tooth__money"><span>{formatMoney(tooth.plannedPriceMinor)}</span><small>prix prévu</small></div>
                           </div>
                         ))}
                       </div>}
@@ -185,7 +208,7 @@ export function TreatmentPanel({
           <EmptyState
             icon={<Stethoscope size={25} />}
             title="Aucun traitement"
-            description="Créez un plan clinique pour suivre le travail sur une ou plusieurs dents."
+            description="Créez un traitement pour une dent précise ou pour l’ensemble de la dentition."
             action={<Button size="sm" onClick={() => setFormOpen(true)}>Créer un traitement</Button>}
           />
         )}

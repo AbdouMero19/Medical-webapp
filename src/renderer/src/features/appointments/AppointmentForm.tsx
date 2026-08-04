@@ -1,4 +1,5 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { Search } from 'lucide-react'
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import type {
   Appointment,
   AppointmentInput,
@@ -34,6 +35,18 @@ function splitPatientName(value: string): { firstName: string; lastName: string 
   }
 }
 
+function normalizeSearch(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLocaleLowerCase('fr')
+    .trim()
+}
+
+function patientSearchLabel(patient: PatientSummary): string {
+  return `${patient.lastName} ${patient.firstName} · ${patient.phone || patient.patientNumber}`
+}
+
 export function AppointmentForm({
   open,
   onClose,
@@ -58,6 +71,8 @@ export function AppointmentForm({
   const [doctors, setDoctors] = useState<PublicUser[]>([])
   const [saving, setSaving] = useState(false)
   const [patientMode, setPatientMode] = useState<PatientMode>('registered')
+  const [patientSearch, setPatientSearch] = useState('')
+  const [patientSearchOpen, setPatientSearchOpen] = useState(false)
   const defaultDoctorId = user.role === 'doctor'
     ? user.id
     : initialDoctorId || (user.role === 'chief_doctor' ? user.id : '')
@@ -77,7 +92,13 @@ export function AppointmentForm({
   useEffect(() => {
     if (!open) return
     void window.clinic.listPatients().then((result) => {
-      if (result.ok) setPatients(result.data)
+      if (result.ok) {
+        setPatients(result.data)
+        const linkedPatient = appointment?.patientId
+          ? result.data.find((patient) => patient.id === appointment.patientId)
+          : null
+        if (linkedPatient) setPatientSearch(patientSearchLabel(linkedPatient))
+      }
     })
     void window.clinic.listDoctors().then((result) => {
       if (result.ok) setDoctors(result.data)
@@ -86,6 +107,8 @@ export function AppointmentForm({
       const mode = appointment.patientId ? 'registered' : 'without_record'
       const legacyGuest = splitPatientName(appointment.patientName)
       setPatientMode(mode)
+      setPatientSearch('')
+      setPatientSearchOpen(false)
       setForm({
         id: appointment.id,
         doctorId: appointment.doctorId,
@@ -103,6 +126,8 @@ export function AppointmentForm({
       const now = new Date()
       const time = `${String(Math.max(8, now.getHours() + 1)).padStart(2, '0')}:00`
       setPatientMode('registered')
+      setPatientSearch('')
+      setPatientSearchOpen(false)
       setForm({
         patientId: null,
         doctorId: defaultDoctorId,
@@ -135,6 +160,8 @@ export function AppointmentForm({
 
   const changePatientMode = (mode: PatientMode) => {
     setPatientMode(mode)
+    setPatientSearch('')
+    setPatientSearchOpen(false)
     setForm((current) => ({
       ...current,
       patientId: null,
@@ -145,8 +172,25 @@ export function AppointmentForm({
     }))
   }
 
+  const filteredPatients = useMemo(() => {
+    const term = normalizeSearch(patientSearch)
+    if (!term) return patients
+    return patients.filter((patient) => normalizeSearch([
+      patient.firstName,
+      patient.lastName,
+      `${patient.firstName} ${patient.lastName}`,
+      `${patient.lastName} ${patient.firstName}`,
+      patient.phone
+    ].join(' ')).includes(term))
+  }, [patientSearch, patients])
+
   const submit = async (event: FormEvent) => {
     event.preventDefault()
+    if (patientMode === 'registered' && !form.patientId) {
+      notify('Sélectionnez un patient dans les résultats de recherche.', 'error')
+      setPatientSearchOpen(true)
+      return
+    }
     try {
       setSaving(true)
       unwrap(await window.clinic.saveAppointment(form))
@@ -215,19 +259,52 @@ export function AppointmentForm({
         </fieldset>
 
         {patientMode === 'registered' ? (
-          <Field label="Dossier patient" required>
-            <Select
-              value={form.patientId || ''}
-              onChange={(event) => update('patientId', event.target.value || null)}
-              required
-            >
-              <option value="">Sélectionner un patient…</option>
-              {patients.map((patient) => (
-                <option key={patient.id} value={patient.id}>
-                  {patient.lastName} {patient.firstName} · {patient.patientNumber}
-                </option>
-              ))}
-            </Select>
+          <Field label="Dossier patient" hint="Recherchez par prénom, nom ou numéro de téléphone, puis choisissez un résultat." required>
+            <div className="appointment-patient-search">
+              <div className="appointment-patient-search__input">
+                <Search size={16} />
+                <Input
+                  type="search"
+                  value={patientSearch}
+                  onChange={(event) => {
+                    setPatientSearch(event.target.value)
+                    update('patientId', null)
+                    setPatientSearchOpen(true)
+                  }}
+                  onFocus={() => setPatientSearchOpen(true)}
+                  onBlur={() => window.setTimeout(() => setPatientSearchOpen(false), 120)}
+                  placeholder="Rechercher par prénom, nom ou téléphone…"
+                  autoComplete="off"
+                  role="combobox"
+                  aria-autocomplete="list"
+                  aria-expanded={patientSearchOpen}
+                  aria-controls="appointment-patient-results"
+                  required
+                />
+              </div>
+              {patientSearchOpen && (
+                <div className="appointment-patient-search__results" id="appointment-patient-results" role="listbox">
+                  <span>{filteredPatients.length} patient(s) trouvé(s)</span>
+                  {filteredPatients.length ? filteredPatients.slice(0, 8).map((patient) => (
+                    <button
+                      type="button"
+                      role="option"
+                      aria-selected={form.patientId === patient.id}
+                      key={patient.id}
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => {
+                        update('patientId', patient.id)
+                        setPatientSearch(patientSearchLabel(patient))
+                        setPatientSearchOpen(false)
+                      }}
+                    >
+                      <strong>{patient.lastName} {patient.firstName}</strong>
+                      <small>{patient.phone || 'Téléphone non renseigné'} · {patient.patientNumber}</small>
+                    </button>
+                  )) : <p>Aucun patient trouvé.</p>}
+                </div>
+              )}
+            </div>
           </Field>
         ) : (
           <div className="form-grid form-grid--2">
