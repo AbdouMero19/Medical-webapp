@@ -1,6 +1,8 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { ArrowRight, LockKeyhole, ShieldCheck, Stethoscope } from 'lucide-react'
-import type { ClinicSettings, PublicUser, SessionUser } from '../../../../shared/types'
+import { ArrowRight, LockKeyhole, ShieldCheck } from 'lucide-react'
+import { FIXED_CLINIC_NAME } from '../../../../shared/branding'
+import type { PublicUser, SessionUser } from '../../../../shared/types'
+import { ClinicBrand } from '../../components/branding/ClinicBrand'
 import { Button } from '../../components/ui/Button'
 import { Field, Input, Select } from '../../components/ui/FormField'
 import { useToast } from '../../components/ui/Toast'
@@ -8,10 +10,8 @@ import { errorMessage, unwrap } from '../../lib/api'
 import { roleLabel } from '../../lib/roles'
 
 export function LoginScreen({
-  clinic,
   onLogin
 }: {
-  clinic: ClinicSettings
   onLogin: (session: SessionUser) => void
 }) {
   const notify = useToast()
@@ -51,15 +51,11 @@ export function LoginScreen({
   return (
     <main className="login-layout">
       <section className="login-card">
-        <div className="brand brand--center">
-          <div className="brand__mark"><Stethoscope size={23} /></div>
-          <div><strong>Dentia</strong><span>Cabinet</span></div>
-        </div>
+        <ClinicBrand className="clinic-brand--login" />
         <div className="login-card__clinic">
-          <span className="login-card__avatar">{clinic.clinicName.slice(0, 2).toUpperCase()}</span>
           <div>
-            <span>Bienvenue au</span>
-            <h1>{clinic.clinicName}</h1>
+            <span>Bienvenue chez</span>
+            <h1>{FIXED_CLINIC_NAME}</h1>
           </div>
         </div>
         <form className="auth-form" onSubmit={submit}>

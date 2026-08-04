@@ -2,18 +2,18 @@ import {
   Archive,
   CalendarDays,
   Clock3,
-  ChevronDown,
   ClipboardList,
   LayoutDashboard,
   LockKeyhole,
   Settings,
   ShieldCheck,
-  Stethoscope,
   UsersRound,
   WalletCards
 } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
-import type { ClinicSettings, SessionUser } from '../../../../shared/types'
+import { FIXED_CLINIC_NAME } from '../../../../shared/branding'
+import type { SessionUser } from '../../../../shared/types'
+import { ClinicBrand } from '../branding/ClinicBrand'
 import { roleLabel } from '../../lib/roles'
 
 export type PageId = 'dashboard' | 'appointments' | 'patients' | 'payments' | 'archive' | 'audit' | 'settings'
@@ -23,7 +23,6 @@ interface AppShellProps {
   onNavigate: (page: PageId) => void
   onLock: () => void
   user: SessionUser
-  clinic: ClinicSettings
   children: ReactNode
 }
 
@@ -47,7 +46,6 @@ export function AppShell({
   onNavigate,
   onLock,
   user,
-  clinic,
   children
 }: AppShellProps) {
   const [now, setNow] = useState(() => new Date())
@@ -72,13 +70,7 @@ export function AppShell({
   return (
     <div className="app-shell">
       <aside className="sidebar">
-        <div className="brand">
-          <div className="brand__mark"><Stethoscope size={22} /></div>
-          <div>
-            <strong>Dentia</strong>
-            <span>Cabinet</span>
-          </div>
-        </div>
+        <ClinicBrand className="clinic-brand--sidebar" />
 
         <nav className="sidebar__nav">
           <span className="sidebar__label">Espace de travail</span>
@@ -126,11 +118,8 @@ export function AppShell({
       <main className="workspace">
         <header className="topbar">
           <div>
-            <span className="topbar__eyebrow">Cabinet actuel</span>
-            <button className="clinic-switcher">
-              {clinic.clinicName}
-              <ChevronDown size={15} />
-            </button>
+            <span className="topbar__eyebrow">Centre dentaire</span>
+            <div className="clinic-switcher clinic-switcher--fixed">{FIXED_CLINIC_NAME}</div>
           </div>
           <div className="topbar__meta">
             <div className="topbar__datetime">

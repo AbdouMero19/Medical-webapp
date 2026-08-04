@@ -49,7 +49,7 @@ function encryptBuffer(source: Buffer, passphrase: string): Buffer {
 
 function decryptBuffer(source: Buffer, passphrase: string): Buffer {
   if (!source.subarray(0, MAGIC.length).equals(MAGIC)) {
-    throw new Error('Ce fichier n’est pas une sauvegarde Dentia valide.')
+    throw new Error('Ce fichier n’est pas une sauvegarde Meridja valide.')
   }
   const headerStart = MAGIC.length + HEADER_BYTES
   const headerLength = source.readUInt32BE(MAGIC.length)
@@ -110,7 +110,7 @@ export class BackupService {
     fs.mkdirSync(settings.backupFolder, { recursive: true })
     const filePath = path.join(
       settings.backupFolder,
-      `dentia-${type}-${safeTimestamp()}.dentalbackup`
+      `meridja-${type}-${safeTimestamp()}.dentalbackup`
     )
     return this.createAt(filePath, passphrase, type, actorId)
   }

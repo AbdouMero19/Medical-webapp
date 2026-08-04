@@ -303,7 +303,6 @@ export type ApiResult<T = void> =
   | { ok: false; error: string; code?: string }
 
 export interface SetupInput {
-  clinicName: string
   doctorName: string
   username: string
   password: string

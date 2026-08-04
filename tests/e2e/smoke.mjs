@@ -27,7 +27,6 @@ async function launch() {
 
 try {
   let page = await launch()
-  await page.getByLabel('Nom du cabinet').fill('Cabinet Dentaire El Amal')
   await page.getByLabel('Nom du docteur').fill('Dr. Amel Benali')
   await page.getByLabel('Téléphone').fill('0550 12 34 56')
   await page.getByRole('button', { name: 'Continuer' }).click()
@@ -35,6 +34,21 @@ try {
   await page.getByLabel('Mot de passe').fill('1234')
   await page.getByRole('button', { name: 'Créer le cabinet' }).click()
   await page.getByRole('heading', { name: /voici votre journée/i }).waitFor()
+  await page.locator('.clinic-brand--sidebar img[alt="Meridja Dental Center logo"]').waitFor()
+  await page.getByText('Meridja Dental Center', { exact: true }).first().waitFor()
+  if (await page.getByText('Dentia', { exact: true }).count()) {
+    throw new Error('Legacy Dentia branding is still visible.')
+  }
+  const fixedClinicName = await page.evaluate(async () => {
+    const update = await window.clinic.updateSettings({ clinicName: 'Another clinic' })
+    if (!update.ok) throw new Error(update.error)
+    const settings = await window.clinic.getSettings()
+    if (!settings.ok) throw new Error(settings.error)
+    return settings.data.clinicName
+  })
+  if (fixedClinicName !== 'Meridja Dental Center') {
+    throw new Error(`The fixed clinic identity was changed to: ${fixedClinicName}`)
+  }
   const startsMaximized = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.isMaximized())
   if (!startsMaximized) throw new Error('The application window did not start maximized.')
   const headerTime = await page.locator('.topbar__datetime strong').textContent()
@@ -75,6 +89,10 @@ try {
     throw new Error('A chief doctor could not create another chief doctor account.')
   }
   await page.getByRole('button', { name: 'Paramètres', exact: true }).click()
+  await page.getByText('Le nom et le logo sont verrouillés pour ce centre.').waitFor()
+  if (await page.getByLabel('Nom du cabinet').count()) {
+    throw new Error('The fixed clinic name is still editable in settings.')
+  }
   await page.getByRole('button', { name: /Utilisateurs/ }).click()
   const doctorUserRow = page.locator('.settings-row').filter({ hasText: 'Dr. Samir Test' })
   await doctorUserRow.getByTitle('Définir un nouveau mot de passe').click()
@@ -964,6 +982,8 @@ try {
     screenshotPath,
     checks: [
       'first-run setup',
+      'fixed Meridja clinic identity and bundled logo',
+      'logo-derived blue application palette',
       'encrypted SQLite persistence',
       'patient treatment with per-tooth procedure',
       'treatment progress and follow-up appointment',

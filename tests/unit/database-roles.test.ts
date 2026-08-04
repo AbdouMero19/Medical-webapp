@@ -13,6 +13,7 @@ vi.mock('electron', () => ({
 
 import type { SessionUser } from '../../src/shared/types'
 import { ClinicDatabase } from '../../src/main/services/database'
+import { FIXED_CLINIC_NAME } from '../../src/shared/branding'
 import { EncryptedSqlite } from '../../src/main/services/encryptedSqlite'
 import { hashPassword } from '../../src/main/services/security'
 
@@ -29,11 +30,11 @@ describe('doctor ownership and role visibility', () => {
     database = new ClinicDatabase(directory)
     await database.open()
     chief = database.setup({
-      clinicName: 'Cabinet test',
       doctorName: 'Chef Test',
       username: 'chef',
       password: '1234'
     })
+    expect(database.getSettings().clinicName).toBe(FIXED_CLINIC_NAME)
 
     const doctorAId = database.createUser({
       username: 'docteur-a',
@@ -62,6 +63,11 @@ describe('doctor ownership and role visibility', () => {
   afterEach(() => {
     database.close()
     fs.rmSync(directory, { recursive: true, force: true })
+  })
+
+  it('keeps the Meridja clinic identity fixed', () => {
+    database.updateSettings({ clinicName: 'Another clinic' }, chief.id)
+    expect(database.getSettings().clinicName).toBe(FIXED_CLINIC_NAME)
   })
 
   it('replaces an account password without retaining or exposing the previous password', () => {

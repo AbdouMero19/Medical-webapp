@@ -5,10 +5,11 @@ import {
   Check,
   DatabaseBackup,
   LockKeyhole,
-  ShieldCheck,
-  Stethoscope
+  ShieldCheck
 } from 'lucide-react'
+import { FIXED_CLINIC_NAME } from '../../../../shared/branding'
 import type { SessionUser, SetupInput } from '../../../../shared/types'
+import { ClinicBrand } from '../../components/branding/ClinicBrand'
 import { Button } from '../../components/ui/Button'
 import { Field, Input } from '../../components/ui/FormField'
 import { useToast } from '../../components/ui/Toast'
@@ -27,7 +28,6 @@ export function SetupScreen({
   const [restorePassword, setRestorePassword] = useState('')
   const [restoring, setRestoring] = useState(false)
   const [form, setForm] = useState<SetupInput>({
-    clinicName: '',
     doctorName: '',
     username: '',
     password: '',
@@ -79,10 +79,7 @@ export function SetupScreen({
   return (
     <main className="auth-layout">
       <section className="auth-visual">
-        <div className="brand brand--light">
-          <div className="brand__mark"><Stethoscope size={22} /></div>
-          <div><strong>Dentia</strong><span>Cabinet</span></div>
-        </div>
+        <ClinicBrand className="clinic-brand--auth" />
         <div className="auth-visual__content">
           <span className="auth-kicker">Gestion locale, sereine et fiable</span>
           <h1>Tout votre cabinet,<br />simplement organisé.</h1>
@@ -110,7 +107,7 @@ export function SetupScreen({
             <span className="auth-heading__icon"><LockKeyhole size={20} /></span>
             <div>
               <span className="overline">Première utilisation</span>
-              <h2>{step === 1 ? 'Configurons votre cabinet' : 'Créez le compte docteur'}</h2>
+              <h2>{step === 1 ? `Configurons ${FIXED_CLINIC_NAME}` : 'Créez le compte docteur'}</h2>
               <p>
                 {step === 1
                   ? 'Ces informations apparaîtront dans l’application et les documents.'
@@ -122,20 +119,16 @@ export function SetupScreen({
           <form onSubmit={submit} className="auth-form">
             {step === 1 ? (
               <>
-                <Field label="Nom du cabinet" required>
-                  <Input
-                    value={form.clinicName}
-                    onChange={(event) => update('clinicName', event.target.value)}
-                    placeholder="Cabinet dentaire El Amal"
-                    autoFocus
-                    required
-                  />
-                </Field>
+                <div className="fixed-clinic-identity">
+                  <ClinicBrand className="clinic-brand--identity" />
+                  <span><strong>{FIXED_CLINIC_NAME}</strong>Identité fixe de cette application</span>
+                </div>
                 <Field label="Nom du docteur" required>
                   <Input
                     value={form.doctorName}
                     onChange={(event) => update('doctorName', event.target.value)}
                     placeholder="Dr. Nom Prénom"
+                    autoFocus
                     required
                   />
                 </Field>
@@ -203,7 +196,7 @@ export function SetupScreen({
           <div className="restore-strip">
             <div>
               <strong>Vous changez d’ordinateur ?</strong>
-              <span>Restaurez une sauvegarde Dentia existante.</span>
+              <span>Restaurez une sauvegarde Meridja existante.</span>
             </div>
             <div className="restore-strip__controls">
               <Input

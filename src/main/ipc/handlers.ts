@@ -221,7 +221,6 @@ export function registerIpcHandlers(context: HandlerContext): void {
 
   register('auth:setup', (raw: unknown) => {
     const input = z.object({
-      clinicName: requiredText,
       doctorName: requiredText,
       username: requiredText.min(3),
       password,
@@ -426,7 +425,6 @@ export function registerIpcHandlers(context: HandlerContext): void {
   register('settings:update', (raw: unknown) => {
     const session = requireChiefDoctor()
     const input = z.object({
-      clinicName: z.string().optional(),
       doctorName: z.string().optional(),
       phone: z.string().optional(),
       address: z.string().optional(),
@@ -536,8 +534,8 @@ export function registerIpcHandlers(context: HandlerContext): void {
     }
     const result = await dialog.showSaveDialog(window, {
       title: 'Exporter le cabinet',
-      defaultPath: `dentia-export-${new Date().toISOString().slice(0, 10)}.dentalbackup`,
-      filters: [{ name: 'Sauvegarde Dentia', extensions: ['dentalbackup'] }]
+      defaultPath: `meridja-export-${new Date().toISOString().slice(0, 10)}.dentalbackup`,
+      filters: [{ name: 'Sauvegarde Meridja', extensions: ['dentalbackup'] }]
     })
     if (result.canceled || !result.filePath) return null
     return backup.createExport(result.filePath, currentPassword, session.id)
@@ -554,7 +552,7 @@ export function registerIpcHandlers(context: HandlerContext): void {
     const result = await dialog.showOpenDialog(window, {
       title: 'Restaurer un cabinet',
       properties: ['openFile'],
-      filters: [{ name: 'Sauvegarde Dentia', extensions: ['dentalbackup'] }]
+      filters: [{ name: 'Sauvegarde Meridja', extensions: ['dentalbackup'] }]
     })
     if (result.canceled || !result.filePaths[0]) return { restored: false }
     await backup.restore(result.filePaths[0], currentPassword)

@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
 import type {
   BootstrapState,
-  ClinicSettings,
   SessionUser
 } from '../../shared/types'
+import { ClinicBrand } from './components/branding/ClinicBrand'
 import { AppShell, type PageId } from './components/layout/AppShell'
 import { useToast } from './components/ui/Toast'
 import { LoginScreen } from './features/auth/LoginScreen'
@@ -44,7 +44,7 @@ export default function App() {
   if (loading || !boot) {
     return (
       <div className="splash">
-        <span className="splash__logo">D</span>
+        <ClinicBrand className="clinic-brand--splash" />
         <div className="splash__bar"><i /></div>
         <span>Ouverture sécurisée du cabinet…</span>
       </div>
@@ -63,7 +63,6 @@ export default function App() {
   if (!boot.session) {
     return (
       <LoginScreen
-        clinic={boot.clinic as ClinicSettings}
         onLogin={(session: SessionUser) =>
           setBoot((current) => current ? { ...current, session } : current)}
       />
@@ -110,7 +109,6 @@ export default function App() {
       onNavigate={navigate}
       onLock={lock}
       user={boot.session}
-      clinic={boot.clinic as ClinicSettings}
     >
       {pageContent}
     </AppShell>

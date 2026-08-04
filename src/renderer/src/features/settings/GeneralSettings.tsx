@@ -1,5 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
+import { FIXED_CLINIC_NAME } from '../../../../shared/branding'
 import type { ClinicSettings } from '../../../../shared/types'
+import { ClinicBrand } from '../../components/branding/ClinicBrand'
 import { Button } from '../../components/ui/Button'
 import { Field, Input } from '../../components/ui/FormField'
 import { useToast } from '../../components/ui/Toast'
@@ -22,7 +24,11 @@ export function GeneralSettings({ onUpdated }: { onUpdated: () => void }) {
     event.preventDefault()
     try {
       setSaving(true)
-      unwrap(await window.clinic.updateSettings(form))
+      unwrap(await window.clinic.updateSettings({
+        doctorName: form.doctorName,
+        phone: form.phone,
+        address: form.address
+      }))
       notify('Informations du cabinet enregistrées.')
       onUpdated()
     } catch (error) {
@@ -35,16 +41,17 @@ export function GeneralSettings({ onUpdated }: { onUpdated: () => void }) {
   return (
     <form className="settings-form" onSubmit={submit}>
       <div className="settings-section-heading">
-        <div><h2>Informations du cabinet</h2><p>Utilisées dans l’application et les futurs documents imprimés.</p></div>
+        <div><h2>Informations du centre</h2><p>Les coordonnées restent modifiables, tandis que l’identité Meridja est fixe.</p></div>
+      </div>
+      <div className="fixed-clinic-settings">
+        <ClinicBrand className="clinic-brand--settings" />
+        <div>
+          <span>Identité de l’application</span>
+          <strong>{FIXED_CLINIC_NAME}</strong>
+          <small>Le nom et le logo sont verrouillés pour ce centre.</small>
+        </div>
       </div>
       <div className="form-grid form-grid--2">
-        <Field label="Nom du cabinet" required>
-          <Input
-            value={form.clinicName}
-            onChange={(event) => setForm({ ...form, clinicName: event.target.value })}
-            required
-          />
-        </Field>
         <Field label="Nom du docteur" required>
           <Input
             value={form.doctorName}

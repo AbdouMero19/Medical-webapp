@@ -28,6 +28,7 @@ import {
   type VisitInput,
   type VisitProcedure
 } from '../../shared/types'
+import { FIXED_CLINIC_NAME } from '../../shared/branding'
 import { createDatabaseKey, hashPassword, normalizeUsername, verifyPassword } from './security'
 import { EncryptedSqlite } from './encryptedSqlite'
 
@@ -144,7 +145,7 @@ export class ClinicDatabase {
           updated_at = ?
         WHERE id = 1
       `).run(
-        cleanText(input.clinicName),
+        FIXED_CLINIC_NAME,
         cleanText(input.doctorName),
         cleanText(input.phone),
         cleanText(input.address),
@@ -166,7 +167,7 @@ export class ClinicDatabase {
       )
 
       this.audit(userId, 'cabinet.setup', 'clinic', '1', {
-        clinicName: cleanText(input.clinicName)
+        clinicName: FIXED_CLINIC_NAME
       })
     })()
 
@@ -210,7 +211,7 @@ export class ClinicDatabase {
   getSettings(): ClinicSettings {
     const row = this.requireDb().prepare('SELECT * FROM clinic_settings WHERE id = 1').get() as Row
     return {
-      clinicName: row.clinic_name,
+      clinicName: FIXED_CLINIC_NAME,
       doctorName: row.doctor_name,
       phone: row.phone,
       address: row.address,
@@ -230,7 +231,6 @@ export class ClinicDatabase {
 
   updateSettings(input: Partial<ClinicSettings>, actorId: string): void {
     const allowed: Record<string, string> = {
-      clinicName: 'clinic_name',
       doctorName: 'doctor_name',
       phone: 'phone',
       address: 'address',
@@ -2782,6 +2782,9 @@ export class ClinicDatabase {
     db.prepare(`
       INSERT OR IGNORE INTO clinic_settings (id, updated_at) VALUES (1, ?)
     `).run(timestamp)
+    db.prepare(`
+      UPDATE clinic_settings SET clinic_name = ? WHERE id = 1
+    `).run(FIXED_CLINIC_NAME)
     db.prepare(`
       INSERT OR REPLACE INTO meta (key, value) VALUES ('schema_version', '7')
     `).run()
