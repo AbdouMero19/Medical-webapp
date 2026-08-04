@@ -49,7 +49,7 @@ function encryptBuffer(source: Buffer, passphrase: string): Buffer {
 
 function decryptBuffer(source: Buffer, passphrase: string): Buffer {
   if (!source.subarray(0, MAGIC.length).equals(MAGIC)) {
-    throw new Error('Ce fichier n’est pas une sauvegarde Meridja valide.')
+    throw new Error('Ce fichier n’est pas une sauvegarde Dentia valide.')
   }
   const headerStart = MAGIC.length + HEADER_BYTES
   const headerLength = source.readUInt32BE(MAGIC.length)
@@ -110,9 +110,49 @@ export class BackupService {
     fs.mkdirSync(settings.backupFolder, { recursive: true })
     const filePath = path.join(
       settings.backupFolder,
-      `meridja-${type}-${safeTimestamp()}.dentalbackup`
+      `dentia-${type}-${safeTimestamp()}.dentalbackup`
     )
-    return this.createAt(filePath, passphrase, type, actorId)
+    const localRecord = await this.createAt(filePath, passphrase, type, actorId)
+    if (localRecord.status === 'failed') return localRecord
+    if (!settings.cloudBackupFolder) {
+      return { ...localRecord, cloudCopyStatus: 'not_configured' }
+    }
+
+    const cloudFilePath = path.join(settings.cloudBackupFolder, path.basename(filePath))
+    const temporaryCloudPath = `${cloudFilePath}.tmp`
+    try {
+      fs.mkdirSync(settings.cloudBackupFolder, { recursive: true })
+      fs.copyFileSync(filePath, temporaryCloudPath)
+      fs.renameSync(temporaryCloudPath, cloudFilePath)
+      const verified = await this.extractAndVerify(cloudFilePath, passphrase)
+      fs.rmSync(verified.tempDirectory, { recursive: true, force: true })
+      this.database.audit(actorId, 'backup.cloud_copy', 'backup', localRecord.id, {
+        fileName: path.basename(cloudFilePath),
+        verified: true
+      })
+      return {
+        ...localRecord,
+        cloudCopyStatus: 'success',
+        cloudFilePath,
+        cloudErrorMessage: null
+      }
+    } catch (error) {
+      fs.rmSync(temporaryCloudPath, { force: true })
+      const cloudErrorMessage = error instanceof Error
+        ? error.message
+        : 'La deuxième copie cloud a échoué.'
+      this.database.audit(actorId, 'backup.cloud_copy_failed', 'backup', localRecord.id, {
+        fileName: path.basename(cloudFilePath),
+        error: cloudErrorMessage,
+        localBackupVerified: true
+      })
+      return {
+        ...localRecord,
+        cloudCopyStatus: 'failed',
+        cloudFilePath,
+        cloudErrorMessage
+      }
+    }
   }
 
   async createExport(

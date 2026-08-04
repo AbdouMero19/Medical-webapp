@@ -1,10 +1,28 @@
-import { FIXED_CLINIC_NAME } from '../../../../shared/branding'
-import logoUrl from '../../assets/meridja-logo.png'
+import { Stethoscope } from 'lucide-react'
+import type { ClinicSettings } from '../../../../shared/types'
 
-export function ClinicBrand({ className = '' }: { className?: string }) {
+export function ClinicBrand({
+  clinic,
+  className = '',
+  showName = true
+}: {
+  clinic?: Pick<ClinicSettings, 'clinicName' | 'logoDataUrl'> | null
+  className?: string
+  showName?: boolean
+}) {
+  if (clinic?.logoDataUrl) {
+    return (
+      <div className={`clinic-brand clinic-brand--custom ${showName ? '' : 'clinic-brand--logo-only'} ${className}`.trim()}>
+        <img src={clinic.logoDataUrl} alt={`Logo ${clinic.clinicName}`} />
+        {showName && <strong>{clinic.clinicName}</strong>}
+      </div>
+    )
+  }
+
   return (
-    <div className={`clinic-brand ${className}`.trim()}>
-      <img src={logoUrl} alt={`${FIXED_CLINIC_NAME} logo`} />
+    <div className={`clinic-brand clinic-brand--default ${className}`.trim()}>
+      <span className="clinic-brand__mark"><Stethoscope size={22} /></span>
+      <span className="clinic-brand__name"><strong>Dentia</strong><small>Cabinet</small></span>
     </div>
   )
 }

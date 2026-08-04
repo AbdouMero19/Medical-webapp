@@ -3,11 +3,14 @@ import { Globe2, Stethoscope } from 'lucide-react'
 import type { PatientDetail, Treatment } from '../../../../shared/types'
 import { formatDate, formatMoney, treatmentStatusLabels } from '../../lib/format'
 import { DentalChart } from './DentalChart'
+import { odontogramEffectLabels } from './odontogramEffects'
 
 type ToothTreatment = {
   treatment: Treatment
   toothCode: string
   procedureName: string
+  odontogramEffect: Treatment['teeth'][number]['odontogramEffect']
+  toothStatus: Treatment['teeth'][number]['status']
 }
 
 export function GeneralPlan({
@@ -22,7 +25,9 @@ export function GeneralPlan({
     .flatMap((treatment) => treatment.teeth.map((tooth): ToothTreatment => ({
       treatment,
       toothCode: tooth.toothCode,
-      procedureName: tooth.procedureName || treatment.title
+      procedureName: tooth.procedureName || treatment.title,
+      odontogramEffect: tooth.odontogramEffect,
+      toothStatus: tooth.status
     })))
     .sort((a, b) => b.treatment.createdAt.localeCompare(a.treatment.createdAt)), [patient.treatments])
   const globalTreatments = useMemo(() => patient.treatments
@@ -32,6 +37,19 @@ export function GeneralPlan({
     () => new Set(toothTreatments.map((entry) => entry.toothCode)),
     [toothTreatments]
   )
+  const effectsByCode = useMemo(() => {
+    const effects = new Map<string, Array<{
+      effect: Treatment['teeth'][number]['odontogramEffect']
+      status: Treatment['teeth'][number]['status']
+    }>>()
+    for (const entry of toothTreatments) {
+      if (entry.treatment.status === 'cancelled' || entry.odontogramEffect === 'none') continue
+      const current = effects.get(entry.toothCode) || []
+      current.push({ effect: entry.odontogramEffect, status: entry.toothStatus })
+      effects.set(entry.toothCode, current)
+    }
+    return effects
+  }, [toothTreatments])
   const [focusedCode, setFocusedCode] = useState<string | null>(toothTreatments[0]?.toothCode || null)
   const visibleToothTreatments = focusedCode
     ? toothTreatments.filter((entry) => entry.toothCode === focusedCode)
@@ -50,12 +68,13 @@ export function GeneralPlan({
       <div className="general-plan__layout">
         <div className="general-plan__chart">
           <div className="general-plan__legend">
-            <span><i /> Dent avec historique</span>
-            <small>Cliquez sur une dent marquée pour filtrer ses traitements.</small>
+            <span><i /> Dent avec historique ou modification visuelle</span>
+            <small>Les actes compatibles sont superposés. Cliquez sur une dent pour afficher son historique.</small>
           </div>
           <DentalChart
             selectedCodes={treatedCodes}
             focusedCode={focusedCode}
+            effectsByCode={effectsByCode}
             onToggle={(code) => {
               if (treatedCodes.has(code)) setFocusedCode((current) => current === code ? null : code)
             }}
@@ -86,7 +105,10 @@ export function GeneralPlan({
                 <span className="general-plan__tooth-code">{entry.toothCode}</span>
                 <span>
                   <strong>{entry.procedureName}</strong>
-                  <small>Dr. {entry.treatment.doctorName} · {formatDate(entry.treatment.startedAt)}</small>
+                  <small>
+                    Dr. {entry.treatment.doctorName} · {formatDate(entry.treatment.startedAt)}
+                    {entry.odontogramEffect !== 'none' ? ` · ${odontogramEffectLabels[entry.odontogramEffect]}` : ''}
+                  </small>
                 </span>
                 <em data-status={entry.treatment.status}>{treatmentStatusLabels[entry.treatment.status]}</em>
               </button>

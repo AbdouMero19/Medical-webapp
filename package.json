@@ -1,10 +1,10 @@
 {
-  "name": "meridja-dental-center",
+  "name": "dentia-cabinet",
   "version": "0.1.0",
   "private": true,
   "description": "Application locale de gestion pour cabinet dentaire",
   "main": "./out/main/index.js",
-  "author": "Meridja Dental Center",
+  "author": "Dentia",
   "license": "UNLICENSED",
   "scripts": {
     "postinstall": "electron-builder install-app-deps",
@@ -42,8 +42,8 @@
     "vitest": "^3.2.4"
   },
   "build": {
-    "appId": "dz.meridja.dentalcenter",
-    "productName": "Meridja Dental Center",
+    "appId": "dz.dentia.cabinet",
+    "productName": "Dentia Cabinet",
     "directories": {
       "output": "release"
     },
@@ -73,7 +73,7 @@
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
-      "shortcutName": "Meridja Dental Center"
+      "shortcutName": "Dentia Cabinet"
     }
   }
 }

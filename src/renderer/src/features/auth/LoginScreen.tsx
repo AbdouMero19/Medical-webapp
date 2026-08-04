@@ -1,7 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { ArrowRight, LockKeyhole, ShieldCheck } from 'lucide-react'
-import { FIXED_CLINIC_NAME } from '../../../../shared/branding'
-import type { PublicUser, SessionUser } from '../../../../shared/types'
+import type { ClinicSettings, PublicUser, SessionUser } from '../../../../shared/types'
 import { ClinicBrand } from '../../components/branding/ClinicBrand'
 import { Button } from '../../components/ui/Button'
 import { Field, Input, Select } from '../../components/ui/FormField'
@@ -10,13 +9,15 @@ import { errorMessage, unwrap } from '../../lib/api'
 import { roleLabel } from '../../lib/roles'
 
 export function LoginScreen({
+  clinic,
   onLogin
 }: {
+  clinic: ClinicSettings
   onLogin: (session: SessionUser) => void
 }) {
   const notify = useToast()
   const [users, setUsers] = useState<PublicUser[]>([])
-  const [username, setUsername] = useState('')
+  const [userId, setUserId] = useState('')
   const [password, setPassword] = useState('')
   const [loading, setLoading] = useState(false)
 
@@ -26,7 +27,7 @@ export function LoginScreen({
         const list = unwrap(await window.clinic.listPublicUsers())
         setUsers(list)
         if (list.length > 0) {
-          setUsername(list[0].username)
+          setUserId(list[0].id)
         }
       } catch (error) {
         notify(errorMessage(error), 'error')
@@ -39,7 +40,7 @@ export function LoginScreen({
     event.preventDefault()
     try {
       setLoading(true)
-      const session = unwrap(await window.clinic.login({ username, password }))
+      const session = unwrap(await window.clinic.login({ userId, password }))
       onLogin(session)
     } catch (error) {
       notify(errorMessage(error), 'error')
@@ -51,27 +52,25 @@ export function LoginScreen({
   return (
     <main className="login-layout">
       <section className="login-card">
-        <ClinicBrand className="clinic-brand--login" />
+        <ClinicBrand clinic={clinic} className="clinic-brand--login" />
         <div className="login-card__clinic">
           <div>
             <span>Bienvenue chez</span>
-            <h1>{FIXED_CLINIC_NAME}</h1>
+            <h1>{clinic.clinicName}</h1>
           </div>
         </div>
         <form className="auth-form" onSubmit={submit}>
-          <Field label="Nom d’utilisateur" required>
+          <Field label="Nom" required>
             <Select
-              value={username}
-              onChange={(event) => setUsername(event.target.value)}
+              value={userId}
+              onChange={(event) => setUserId(event.target.value)}
               autoFocus
               required
             >
               {users.length === 0 && <option value="">Chargement des utilisateurs…</option>}
               {users.map((user) => (
-                <option key={user.id} value={user.username}>
-                  {user.displayName
-                    ? `${user.displayName} · ${roleLabel(user.role)} (${user.username})`
-                    : user.username}
+                <option key={user.id} value={user.id}>
+                  {`${user.displayName} · ${roleLabel(user.role)}`}
                 </option>
               ))}
             </Select>

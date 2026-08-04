@@ -1,21 +1,26 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { Edit3, Plus, RotateCcw, Trash2 } from 'lucide-react'
-import type { Procedure } from '../../../../shared/types'
+import type { OdontogramEffect, Procedure } from '../../../../shared/types'
 import { Button } from '../../components/ui/Button'
 import { Field, Input } from '../../components/ui/FormField'
 import { Modal } from '../../components/ui/Modal'
 import { useToast } from '../../components/ui/Toast'
 import { errorMessage, unwrap } from '../../lib/api'
 import { formatMoney } from '../../lib/format'
+import {
+  odontogramEffectLabels,
+  odontogramEffectOptions
+} from '../treatments/odontogramEffects'
+import { ToothIcon } from '../treatments/ToothIcon'
 
 export function ProcedureSettings() {
   const notify = useToast()
   const [procedures, setProcedures] = useState<Procedure[]>([])
   const [modalOpen, setModalOpen] = useState(false)
   const [editing, setEditing] = useState<Procedure | null>(null)
-  const [code, setCode] = useState('')
   const [name, setName] = useState('')
   const [price, setPrice] = useState('')
+  const [odontogramEffect, setOdontogramEffect] = useState<OdontogramEffect>('none')
   const [saving, setSaving] = useState(false)
 
   const load = useCallback(async () => {
@@ -29,9 +34,9 @@ export function ProcedureSettings() {
 
   const openModal = (procedure?: Procedure) => {
     setEditing(procedure || null)
-    setCode(procedure?.code || '')
     setName(procedure?.name || '')
     setPrice(procedure ? String(procedure.defaultPriceMinor / 100) : '')
+    setOdontogramEffect(procedure?.odontogramEffect || 'none')
     setModalOpen(true)
   }
 
@@ -41,9 +46,9 @@ export function ProcedureSettings() {
       setSaving(true)
       unwrap(await window.clinic.saveProcedure({
         id: editing?.id,
-        code,
         name,
-        defaultPriceMinor: Math.round(Number(price) * 100)
+        defaultPriceMinor: Math.round(Number(price) * 100),
+        odontogramEffect
       }))
       notify(editing ? 'Acte mis à jour.' : 'Acte ajouté au catalogue.')
       setModalOpen(false)
@@ -78,9 +83,21 @@ export function ProcedureSettings() {
       </div>
       <div className="settings-list">
         {procedures.map((procedure) => (
-          <div className={procedure.archivedAt ? 'settings-row settings-row--muted' : 'settings-row'} key={procedure.id}>
-            <span className="code-chip">{procedure.code}</span>
-            <div><strong>{procedure.name}</strong><span>{procedure.archivedAt ? 'Archivé' : 'Actif'}</span></div>
+          <div className={`settings-row settings-row--procedure ${procedure.archivedAt ? 'settings-row--muted' : ''}`} key={procedure.id}>
+            <span className="procedure-list-preview" title={odontogramEffectLabels[procedure.odontogramEffect]}>
+              <ToothIcon
+                code="16"
+                effects={procedure.odontogramEffect === 'none'
+                  ? []
+                  : [{ effect: procedure.odontogramEffect, status: 'completed' }]}
+              />
+            </span>
+            <div>
+              <strong>{procedure.name}</strong>
+              <span>
+                {procedure.archivedAt ? 'Archivé' : 'Actif'} · {odontogramEffectLabels[procedure.odontogramEffect]}
+              </span>
+            </div>
             <strong>{formatMoney(procedure.defaultPriceMinor)}</strong>
             <button className="icon-button" onClick={() => openModal(procedure)}><Edit3 size={16} /></button>
             <button className="icon-button" onClick={() => toggleArchive(procedure)}>
@@ -93,7 +110,7 @@ export function ProcedureSettings() {
         open={modalOpen}
         onClose={() => setModalOpen(false)}
         title={editing ? 'Modifier l’acte' : 'Nouvel acte'}
-        size="sm"
+        size="lg"
         footer={
           <>
             <Button variant="ghost" onClick={() => setModalOpen(false)}>Annuler</Button>
@@ -103,8 +120,8 @@ export function ProcedureSettings() {
       >
         <form id="procedure-form" className="stack-form" onSubmit={submit}>
           <div className="form-grid form-grid--2">
-            <Field label="Code" required>
-              <Input value={code} onChange={(event) => setCode(event.target.value)} required />
+            <Field label="Nom de l’acte" required>
+              <Input value={name} onChange={(event) => setName(event.target.value)} required autoFocus />
             </Field>
             <Field label="Prix par défaut (DZD)" required>
               <Input
@@ -116,8 +133,37 @@ export function ProcedureSettings() {
               />
             </Field>
           </div>
-          <Field label="Nom de l’acte" required>
-            <Input value={name} onChange={(event) => setName(event.target.value)} required />
+          <Field
+            label="Effet sur le plan dentaire"
+            hint={odontogramEffectOptions.find((option) => option.value === odontogramEffect)?.description}
+          >
+            <div
+              className="odontogram-effect-options"
+              role="radiogroup"
+              aria-label="Effet sur le plan dentaire"
+            >
+              {odontogramEffectOptions.map((option) => (
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={odontogramEffect === option.value}
+                  className={`odontogram-effect-option ${odontogramEffect === option.value ? 'is-selected' : ''}`}
+                  key={option.value}
+                  onClick={() => setOdontogramEffect(option.value)}
+                >
+                  <span className="odontogram-effect-option__tooth">
+                    <ToothIcon
+                      code="16"
+                      effects={option.value === 'none' ? [] : [{ effect: option.value, status: 'completed' }]}
+                    />
+                  </span>
+                  <span>
+                    <strong>{option.label}</strong>
+                    <small>{option.description}</small>
+                  </span>
+                </button>
+              ))}
+            </div>
           </Field>
         </form>
       </Modal>

@@ -7,8 +7,9 @@ import {
   LockKeyhole,
   ShieldCheck
 } from 'lucide-react'
-import { FIXED_CLINIC_NAME } from '../../../../shared/branding'
+import { DEFAULT_CLINIC_NAME } from '../../../../shared/branding'
 import type { SessionUser, SetupInput } from '../../../../shared/types'
+import { BrandingConfigurator, type BrandingValue } from '../../components/branding/BrandingConfigurator'
 import { ClinicBrand } from '../../components/branding/ClinicBrand'
 import { Button } from '../../components/ui/Button'
 import { Field, Input } from '../../components/ui/FormField'
@@ -26,14 +27,21 @@ export function SetupScreen({
   const [step, setStep] = useState(1)
   const [saving, setSaving] = useState(false)
   const [restorePassword, setRestorePassword] = useState('')
+  const [restoreFilePath, setRestoreFilePath] = useState('')
   const [restoring, setRestoring] = useState(false)
   const [form, setForm] = useState<SetupInput>({
+    clinicName: DEFAULT_CLINIC_NAME,
     doctorName: '',
-    username: '',
     password: '',
     phone: '',
     address: ''
   })
+
+  const branding: BrandingValue = {
+    logoDataUrl: form.logoDataUrl || null,
+    useLogoColors: Boolean(form.useLogoColors),
+    brandTheme: form.brandTheme || null
+  }
 
   const update = (key: keyof SetupInput, value: string) => {
     setForm((current) => ({ ...current, [key]: value }))
@@ -58,13 +66,20 @@ export function SetupScreen({
   }
 
   const restore = async () => {
+    if (!restoreFilePath) {
+      notify('Choisissez d’abord le fichier de sauvegarde.', 'error')
+      return
+    }
     if (restorePassword.length < 4) {
-      notify('Le mot de passe du chef docteur doit contenir au moins 4 caractères.', 'error')
+      notify('Le mot de passe de la sauvegarde doit contenir au moins 4 caractères.', 'error')
       return
     }
     try {
       setRestoring(true)
-      const result = unwrap(await window.clinic.restoreBackup({ password: restorePassword }))
+      const result = unwrap(await window.clinic.restoreBackup({
+        filePath: restoreFilePath,
+        backupPassword: restorePassword
+      }))
       if (result.restored) {
         notify('Cabinet restauré. Connectez-vous avec votre compte.')
         onRestored()
@@ -73,6 +88,15 @@ export function SetupScreen({
       notify(errorMessage(error), 'error')
     } finally {
       setRestoring(false)
+    }
+  }
+
+  const chooseRestoreFile = async () => {
+    try {
+      const selected = unwrap(await window.clinic.chooseBackupFile())
+      if (selected) setRestoreFilePath(selected)
+    } catch (error) {
+      notify(errorMessage(error), 'error')
     }
   }
 
@@ -107,7 +131,7 @@ export function SetupScreen({
             <span className="auth-heading__icon"><LockKeyhole size={20} /></span>
             <div>
               <span className="overline">Première utilisation</span>
-              <h2>{step === 1 ? `Configurons ${FIXED_CLINIC_NAME}` : 'Créez le compte docteur'}</h2>
+              <h2>{step === 1 ? 'Configurons votre cabinet' : 'Créez le compte docteur'}</h2>
               <p>
                 {step === 1
                   ? 'Ces informations apparaîtront dans l’application et les documents.'
@@ -119,16 +143,20 @@ export function SetupScreen({
           <form onSubmit={submit} className="auth-form">
             {step === 1 ? (
               <>
-                <div className="fixed-clinic-identity">
-                  <ClinicBrand className="clinic-brand--identity" />
-                  <span><strong>{FIXED_CLINIC_NAME}</strong>Identité fixe de cette application</span>
-                </div>
+                <Field label="Nom du cabinet" required>
+                  <Input
+                    value={form.clinicName}
+                    onChange={(event) => update('clinicName', event.target.value)}
+                    placeholder="Cabinet dentaire El Amal"
+                    autoFocus
+                    required
+                  />
+                </Field>
                 <Field label="Nom du docteur" required>
                   <Input
                     value={form.doctorName}
                     onChange={(event) => update('doctorName', event.target.value)}
                     placeholder="Dr. Nom Prénom"
-                    autoFocus
                     required
                   />
                 </Field>
@@ -148,19 +176,14 @@ export function SetupScreen({
                     />
                   </Field>
                 </div>
+                <BrandingConfigurator
+                  clinicName={form.clinicName}
+                  value={branding}
+                  onChange={(value) => setForm((current) => ({ ...current, ...value }))}
+                />
               </>
             ) : (
               <>
-                <Field label="Nom d’utilisateur" hint="Au moins 3 caractères" required>
-                  <Input
-                    value={form.username}
-                    onChange={(event) => update('username', event.target.value)}
-                    placeholder="docteur"
-                    autoComplete="username"
-                    autoFocus
-                    required
-                  />
-                </Field>
                 <Field label="Mot de passe" hint="Au moins 4 caractères" required>
                   <Input
                     value={form.password}
@@ -168,6 +191,7 @@ export function SetupScreen({
                     type="password"
                     autoComplete="new-password"
                     minLength={4}
+                    autoFocus
                     required
                   />
                 </Field>
@@ -196,12 +220,18 @@ export function SetupScreen({
           <div className="restore-strip">
             <div>
               <strong>Vous changez d’ordinateur ?</strong>
-              <span>Restaurez une sauvegarde Meridja existante.</span>
+              <span>Choisissez la copie, puis utilisez le mot de passe qui l’a chiffrée.</span>
+            </div>
+            <div className="restore-file-choice">
+              <Button type="button" variant="secondary" size="sm" onClick={chooseRestoreFile}>
+                Choisir une sauvegarde
+              </Button>
+              <span>{restoreFilePath ? restoreFilePath.split(/[\\/]/).pop() : 'Aucun fichier sélectionné'}</span>
             </div>
             <div className="restore-strip__controls">
               <Input
                 type="password"
-                placeholder="Mot de passe du chef docteur"
+                placeholder="Mot de passe de cette sauvegarde"
                 value={restorePassword}
                 onChange={(event) => setRestorePassword(event.target.value)}
                 minLength={4}
@@ -211,6 +241,7 @@ export function SetupScreen({
                 size="sm"
                 loading={restoring}
                 onClick={restore}
+                disabled={!restoreFilePath}
               >
                 Restaurer
               </Button>

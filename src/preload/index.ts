@@ -6,6 +6,7 @@ const invoke = <T>(channel: string, input?: unknown): Promise<T> =>
 
 const api: ClinicApi = {
   bootstrap: () => invoke('app:bootstrap'),
+  activateDeveloperAccess: (code) => invoke('auth:activate-developer-access', code),
   setup: (input) => invoke('auth:setup', input),
   login: (input) => invoke('auth:login', input),
   logout: () => invoke('auth:logout'),
@@ -36,6 +37,7 @@ const api: ClinicApi = {
   changeUserPassword: (input) => invoke('users:change-password', input),
   listAudit: (input) => invoke('audit:list', input),
   chooseBackupFolder: () => invoke('backup:choose-folder'),
+  chooseBackupFile: () => invoke('backup:choose-file'),
   configureBackup: (input) => invoke('backup:configure', input),
   createBackup: () => invoke('backup:create'),
   exportBackup: (password) => invoke('backup:export', password),

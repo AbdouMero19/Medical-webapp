@@ -8,6 +8,7 @@ import {
   type AppointmentStatus,
   type AuditEvent,
   type BackupRecord,
+  type BrandTheme,
   type Charge,
   type ClinicSettings,
   type DashboardData,
@@ -16,6 +17,7 @@ import {
   type PatientSummary,
   type Payment,
   type PaymentsOverview,
+  type OdontogramEffect,
   type Procedure,
   type Role,
   type SessionUser,
@@ -28,22 +30,22 @@ import {
   type VisitInput,
   type VisitProcedure
 } from '../../shared/types'
-import { FIXED_CLINIC_NAME } from '../../shared/branding'
-import { createDatabaseKey, hashPassword, normalizeUsername, verifyPassword } from './security'
+import { DEFAULT_CLINIC_NAME } from '../../shared/branding'
+import { createDatabaseKey, hashPassword, verifyPassword } from './security'
 import { EncryptedSqlite } from './encryptedSqlite'
 
 type SqliteDatabase = EncryptedSqlite
 type Row = Record<string, any>
 
-const DEFAULT_PROCEDURES = [
-  ['CONS', 'Consultation', 200000],
-  ['DETAR', 'Détartrage', 400000],
-  ['SOIN', 'Soin carie', 500000],
-  ['EXTR', 'Extraction', 500000],
-  ['ENDO', 'Traitement canalaire', 1200000],
-  ['COMP', 'Composite', 600000],
-  ['COUR', 'Couronne', 2500000],
-  ['PROTH', 'Prothèse dentaire', 3000000]
+const DEFAULT_PROCEDURES: Array<[string, string, number, OdontogramEffect]> = [
+  ['CONS', 'Consultation', 200000, 'none'],
+  ['DETAR', 'Détartrage', 400000, 'none'],
+  ['SOIN', 'Soin carie', 500000, 'none'],
+  ['EXTR', 'Extraction', 500000, 'extraction'],
+  ['ENDO', 'Traitement canalaire', 1200000, 'root_canal'],
+  ['COMP', 'Composite', 600000, 'none'],
+  ['COUR', 'Couronne', 2500000, 'crown'],
+  ['PROTH', 'Prothèse dentaire', 3000000, 'none']
 ]
 
 function nowIso(): string {
@@ -64,6 +66,15 @@ function cleanText(value: unknown): string {
 function nullableText(value: unknown): string | null {
   const cleaned = cleanText(value)
   return cleaned || null
+}
+
+function parseBrandTheme(value: unknown): BrandTheme | null {
+  if (typeof value !== 'string' || !value) return null
+  try {
+    return JSON.parse(value) as BrandTheme
+  } catch {
+    return null
+  }
 }
 
 export class ClinicDatabase {
@@ -129,8 +140,26 @@ export class ClinicDatabase {
     return Number(row.count) > 0
   }
 
+  hasDeveloperAccess(): boolean {
+    if (this.hasUsers()) return true
+    const row = this.requireDb().prepare(`
+      SELECT value FROM meta WHERE key = 'developer_access_granted'
+    `).get() as Row | undefined
+    return row?.value === '1'
+  }
+
+  grantDeveloperAccess(): void {
+    this.requireDb().prepare(`
+      INSERT OR REPLACE INTO meta (key, value)
+      VALUES ('developer_access_granted', '1')
+    `).run()
+  }
+
   setup(input: SetupInput): SessionUser {
     if (this.hasUsers()) throw new Error('Le cabinet est déjà configuré.')
+    if (!this.hasDeveloperAccess()) {
+      throw new Error('Le code d’accès développeur doit être validé avant la configuration.')
+    }
     const db = this.requireDb()
     const timestamp = nowIso()
     const userId = randomUUID()
@@ -142,13 +171,19 @@ export class ClinicDatabase {
           doctor_name = ?,
           phone = ?,
           address = ?,
+          logo_data_url = ?,
+          use_logo_colors = ?,
+          brand_theme_json = ?,
           updated_at = ?
         WHERE id = 1
       `).run(
-        FIXED_CLINIC_NAME,
+        cleanText(input.clinicName) || DEFAULT_CLINIC_NAME,
         cleanText(input.doctorName),
         cleanText(input.phone),
         cleanText(input.address),
+        input.logoDataUrl || null,
+        input.useLogoColors ? 1 : 0,
+        input.brandTheme ? JSON.stringify(input.brandTheme) : null,
         timestamp
       )
 
@@ -159,7 +194,7 @@ export class ClinicDatabase {
         ) VALUES (?, ?, ?, 'chief_doctor', ?, 1, ?, ?)
       `).run(
         userId,
-        normalizeUsername(input.username),
+        userId,
         cleanText(input.doctorName),
         hashPassword(input.password),
         timestamp,
@@ -167,24 +202,24 @@ export class ClinicDatabase {
       )
 
       this.audit(userId, 'cabinet.setup', 'clinic', '1', {
-        clinicName: FIXED_CLINIC_NAME
+        clinicName: cleanText(input.clinicName) || DEFAULT_CLINIC_NAME,
+        customBranding: Boolean(input.logoDataUrl)
       })
     })()
 
     return {
       id: userId,
-      username: normalizeUsername(input.username),
       displayName: cleanText(input.doctorName),
       role: 'chief_doctor'
     }
   }
 
-  authenticate(username: string, password: string): SessionUser | null {
+  authenticate(userId: string, password: string): SessionUser | null {
     const db = this.requireDb()
     const row = db.prepare(`
-      SELECT id, username, display_name, role, password_hash, is_active
-      FROM users WHERE username = ?
-    `).get(normalizeUsername(username)) as Row | undefined
+      SELECT id, display_name, role, password_hash, is_active
+      FROM users WHERE id = ?
+    `).get(userId) as Row | undefined
 
     if (!row || !row.is_active || !verifyPassword(password, row.password_hash)) {
       return null
@@ -195,7 +230,6 @@ export class ClinicDatabase {
 
     return {
       id: row.id,
-      username: row.username,
       displayName: row.display_name,
       role: row.role
     }
@@ -211,13 +245,17 @@ export class ClinicDatabase {
   getSettings(): ClinicSettings {
     const row = this.requireDb().prepare('SELECT * FROM clinic_settings WHERE id = 1').get() as Row
     return {
-      clinicName: FIXED_CLINIC_NAME,
+      clinicName: row.clinic_name || DEFAULT_CLINIC_NAME,
       doctorName: row.doctor_name,
       phone: row.phone,
       address: row.address,
       currency: row.currency,
       locale: row.locale,
+      logoDataUrl: row.logo_data_url || null,
+      useLogoColors: Boolean(row.use_logo_colors),
+      brandTheme: parseBrandTheme(row.brand_theme_json),
       backupFolder: row.backup_folder,
+      cloudBackupFolder: row.cloud_backup_folder || null,
       backupConfigured: Boolean(row.backup_folder && row.backup_secret_protected)
     }
   }
@@ -231,18 +269,27 @@ export class ClinicDatabase {
 
   updateSettings(input: Partial<ClinicSettings>, actorId: string): void {
     const allowed: Record<string, string> = {
+      clinicName: 'clinic_name',
       doctorName: 'doctor_name',
       phone: 'phone',
       address: 'address',
       currency: 'currency',
       locale: 'locale',
-      backupFolder: 'backup_folder'
+      backupFolder: 'backup_folder',
+      cloudBackupFolder: 'cloud_backup_folder',
+      logoDataUrl: 'logo_data_url',
+      useLogoColors: 'use_logo_colors',
+      brandTheme: 'brand_theme_json'
     }
     const entries = Object.entries(input).filter(([key]) => key in allowed)
     if (!entries.length) return
 
     const sets = entries.map(([key]) => `${allowed[key]} = ?`)
-    const values = entries.map(([, value]) => value ?? null)
+    const values = entries.map(([key, value]) => {
+      if (key === 'useLogoColors') return value ? 1 : 0
+      if (key === 'brandTheme') return value ? JSON.stringify(value) : null
+      return value ?? null
+    })
     this.requireDb().prepare(`
       UPDATE clinic_settings
       SET ${sets.join(', ')}, updated_at = ?
@@ -253,13 +300,21 @@ export class ClinicDatabase {
     })
   }
 
-  configureBackup(folder: string, protectedSecret: string, actorId: string): void {
+  configureBackup(
+    folder: string,
+    cloudFolder: string | null,
+    protectedSecret: string,
+    actorId: string
+  ): void {
     this.requireDb().prepare(`
       UPDATE clinic_settings
-      SET backup_folder = ?, backup_secret_protected = ?, updated_at = ?
+      SET backup_folder = ?, cloud_backup_folder = ?, backup_secret_protected = ?, updated_at = ?
       WHERE id = 1
-    `).run(folder, protectedSecret, nowIso())
-    this.audit(actorId, 'backup.configure', 'clinic', '1', { folder })
+    `).run(folder, cloudFolder, protectedSecret, nowIso())
+    this.audit(actorId, 'backup.configure', 'clinic', '1', {
+      localFolder: folder,
+      cloudFolder
+    })
   }
 
   listPatients(query = '', archived = false, actor: SessionUser): PatientSummary[] {
@@ -727,6 +782,14 @@ export class ClinicDatabase {
       throw new Error('Le docteur ne peut plus être modifié après un avancement, une facture ou un paiement.')
     }
     const status = input.status || (existing ? undefined : 'planned')
+    const procedureEffectStatement = db.prepare(`
+      SELECT odontogram_effect FROM procedures WHERE id = ? AND archived_at IS NULL
+    `)
+    const odontogramEffectFor = (procedureId?: string | null): OdontogramEffect => {
+      if (!procedureId) return 'none'
+      const procedure = procedureEffectStatement.get(procedureId) as Row | undefined
+      return (procedure?.odontogram_effect || 'none') as OdontogramEffect
+    }
 
     db.transaction(() => {
       if (existing) {
@@ -777,7 +840,9 @@ export class ClinicDatabase {
       }
 
       const currentTeeth = db.prepare(`
-        SELECT id, tooth_code FROM treatment_teeth WHERE treatment_id = ?
+        SELECT id, tooth_code, procedure_id, odontogram_effect
+        FROM treatment_teeth
+        WHERE treatment_id = ?
       `).all(id) as Row[]
       const currentByCode = new Map(currentTeeth.map((tooth) => [tooth.tooth_code, tooth]))
       for (const tooth of input.teeth) {
@@ -785,12 +850,15 @@ export class ClinicDatabase {
         if (current) {
           db.prepare(`
             UPDATE treatment_teeth SET
-              procedure_id = ?, procedure_name = ?, planned_price_minor = ?,
+              procedure_id = ?, procedure_name = ?, odontogram_effect = ?, planned_price_minor = ?,
               notes = ?, updated_at = ?
             WHERE id = ?
           `).run(
             tooth.procedureId || null,
             cleanText(tooth.procedureName),
+            current.procedure_id === (tooth.procedureId || null)
+              ? current.odontogram_effect || 'none'
+              : odontogramEffectFor(tooth.procedureId),
             Math.max(0, Math.round(tooth.plannedPriceMinor)),
             cleanText(tooth.notes),
             timestamp,
@@ -800,15 +868,16 @@ export class ClinicDatabase {
         } else {
           db.prepare(`
             INSERT INTO treatment_teeth (
-              id, treatment_id, tooth_code, procedure_id, procedure_name,
+              id, treatment_id, tooth_code, procedure_id, procedure_name, odontogram_effect,
               planned_price_minor, status, notes, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, 'planned', ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, 'planned', ?, ?, ?)
           `).run(
             randomUUID(),
             id,
             tooth.toothCode,
             tooth.procedureId || null,
             cleanText(tooth.procedureName),
+            odontogramEffectFor(tooth.procedureId),
             Math.max(0, Math.round(tooth.plannedPriceMinor)),
             cleanText(tooth.notes),
             timestamp,
@@ -1521,40 +1590,53 @@ export class ClinicDatabase {
     `).all() as Row[]
     return rows.map((row) => ({
       id: row.id,
-      code: row.code,
       name: row.name,
       defaultPriceMinor: row.default_price_minor,
+      odontogramEffect: row.odontogram_effect || 'none',
       archivedAt: row.archived_at
     }))
   }
 
   saveProcedure(
-    input: { id?: string; code: string; name: string; defaultPriceMinor: number },
+    input: {
+      id?: string
+      name: string
+      defaultPriceMinor: number
+      odontogramEffect: OdontogramEffect
+    },
     actorId: string
   ): string {
     const db = this.requireDb()
     const id = input.id || randomUUID()
+    const normalizedName = cleanText(input.name)
+    const duplicate = db.prepare(`
+      SELECT id FROM procedures
+      WHERE name = ? COLLATE NOCASE AND id <> ?
+    `).get(normalizedName, id) as Row | undefined
+    if (duplicate) throw new Error('Un acte portant ce nom existe déjà.')
     if (input.id) {
       db.prepare(`
-        UPDATE procedures SET code = ?, name = ?, default_price_minor = ?, updated_at = ?
+        UPDATE procedures SET
+          name = ?, default_price_minor = ?, odontogram_effect = ?, updated_at = ?
         WHERE id = ?
       `).run(
-        cleanText(input.code).toUpperCase(),
-        cleanText(input.name),
+        normalizedName,
         Math.max(0, Math.round(input.defaultPriceMinor)),
+        input.odontogramEffect,
         nowIso(),
         id
       )
     } else {
       db.prepare(`
         INSERT INTO procedures (
-          id, code, name, default_price_minor, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?)
+          id, code, name, default_price_minor, odontogram_effect, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
       `).run(
         id,
-        cleanText(input.code).toUpperCase(),
-        cleanText(input.name),
+        `ACT-${id}`,
+        normalizedName,
         Math.max(0, Math.round(input.defaultPriceMinor)),
+        input.odontogramEffect,
         nowIso(),
         nowIso()
       )
@@ -1573,12 +1655,11 @@ export class ClinicDatabase {
 
   listUsers(): UserAccount[] {
     const rows = this.requireDb().prepare(`
-      SELECT id, username, display_name, role, is_active, last_login_at, created_at
+      SELECT id, display_name, role, is_active, last_login_at, created_at
       FROM users ORDER BY role DESC, display_name COLLATE NOCASE
     `).all() as Row[]
     return rows.map((row) => ({
       id: row.id,
-      username: row.username,
       displayName: row.display_name,
       role: row.role,
       isActive: Boolean(row.is_active),
@@ -1587,41 +1668,44 @@ export class ClinicDatabase {
     }))
   }
 
-  listDoctors(): Array<{ id: string; username: string; displayName: string; role: Role }> {
+  listDoctors(): Array<{ id: string; displayName: string; role: Role }> {
     const rows = this.requireDb().prepare(`
-      SELECT id, username, display_name, role
+      SELECT id, display_name, role
       FROM users
       WHERE is_active = 1 AND role IN ('chief_doctor', 'doctor')
       ORDER BY CASE role WHEN 'chief_doctor' THEN 0 ELSE 1 END, display_name COLLATE NOCASE
     `).all() as Row[]
     return rows.map((row) => ({
       id: row.id,
-      username: row.username,
       displayName: row.display_name,
       role: row.role as Role
     }))
   }
 
-  listPublicUsers(): Array<{ id: string; username: string; displayName: string; role: Role }> {
+  listPublicUsers(): Array<{ id: string; displayName: string; role: Role }> {
     const rows = this.requireDb().prepare(`
-      SELECT id, username, display_name, role
+      SELECT id, display_name, role
       FROM users WHERE is_active = 1
       ORDER BY role DESC, display_name COLLATE NOCASE
     `).all() as Row[]
     return rows.map((row) => ({
       id: row.id,
-      username: row.username,
       displayName: row.display_name,
       role: row.role as Role
     }))
   }
 
   createUser(
-    input: { username: string; displayName: string; password: string; role: Role },
+    input: { displayName: string; password: string; role: Role },
     actorId: string
   ): string {
     const id = randomUUID()
     const timestamp = nowIso()
+    const displayName = cleanText(input.displayName)
+    const existing = this.requireDb().prepare(`
+      SELECT id FROM users WHERE display_name = ? COLLATE NOCASE
+    `).get(displayName) as Row | undefined
+    if (existing) throw new Error('Un compte utilise déjà ce nom.')
     this.requireDb().prepare(`
       INSERT INTO users (
         id, username, display_name, role, password_hash,
@@ -1629,15 +1713,15 @@ export class ClinicDatabase {
       ) VALUES (?, ?, ?, ?, ?, 1, ?, ?)
     `).run(
       id,
-      normalizeUsername(input.username),
-      cleanText(input.displayName),
+      id,
+      displayName,
       input.role,
       hashPassword(input.password),
       timestamp,
       timestamp
     )
     this.audit(actorId, 'user.create', 'user', id, {
-      username: normalizeUsername(input.username),
+      displayName,
       role: input.role
     })
     return id
@@ -1824,9 +1908,59 @@ export class ClinicDatabase {
   clearMachineBoundBackupSecret(): void {
     this.requireDb().prepare(`
       UPDATE clinic_settings
-      SET backup_secret_protected = NULL, backup_folder = NULL, updated_at = ?
+      SET backup_secret_protected = NULL,
+          backup_folder = NULL,
+          cloud_backup_folder = NULL,
+          updated_at = ?
       WHERE id = 1
     `).run(nowIso())
+  }
+
+  resetOperationalDataKeepingPrimaryChief(): {
+    chiefId: string
+    chiefName: string
+    removedUsers: number
+  } {
+    const db = this.requireDb()
+    const chief = db.prepare(`
+      SELECT id, display_name
+      FROM users
+      WHERE role = 'chief_doctor'
+      ORDER BY created_at ASC, id ASC
+      LIMIT 1
+    `).get() as Row | undefined
+    if (!chief) throw new Error('Aucun compte chef docteur à conserver.')
+
+    const userCount = db.prepare('SELECT count(*) AS count FROM users').get() as Row
+    db.transaction(() => {
+      db.exec(`
+        DELETE FROM payment_allocations;
+        DELETE FROM payments;
+        DELETE FROM charges;
+        DELETE FROM visit_procedures;
+        DELETE FROM visit_teeth;
+        DELETE FROM visits;
+        DELETE FROM appointment_status_history;
+        DELETE FROM treatment_teeth;
+        DELETE FROM treatments;
+        DELETE FROM appointments;
+        DELETE FROM patients;
+        DELETE FROM backup_history;
+        DELETE FROM audit_events;
+      `)
+      db.prepare('DELETE FROM users WHERE id <> ?').run(chief.id)
+      db.prepare(`
+        UPDATE users
+        SET is_active = 1, last_login_at = NULL, updated_at = ?
+        WHERE id = ?
+      `).run(nowIso(), chief.id)
+    })()
+
+    return {
+      chiefId: chief.id,
+      chiefName: chief.display_name,
+      removedUsers: Math.max(0, Number(userCount.count) - 1)
+    }
   }
 
   private listPatientCareTeam(patientId: string, actor: SessionUser): PatientDetail['careTeam'] {
@@ -1951,6 +2085,7 @@ export class ClinicDatabase {
         toothCode: tooth.tooth_code,
         procedureId: tooth.procedure_id || null,
         procedureName: tooth.procedure_name,
+        odontogramEffect: tooth.odontogram_effect || 'none',
         plannedPriceMinor: Number(tooth.planned_price_minor),
         status: tooth.status,
         notes: tooth.notes,
@@ -2247,7 +2382,11 @@ export class ClinicDatabase {
         address TEXT NOT NULL DEFAULT '',
         currency TEXT NOT NULL DEFAULT 'DZD',
         locale TEXT NOT NULL DEFAULT 'fr-DZ',
+        logo_data_url TEXT,
+        use_logo_colors INTEGER NOT NULL DEFAULT 0,
+        brand_theme_json TEXT,
         backup_folder TEXT,
+        cloud_backup_folder TEXT,
         backup_secret_protected TEXT,
         updated_at TEXT NOT NULL
       );
@@ -2353,6 +2492,7 @@ export class ClinicDatabase {
         tooth_code TEXT NOT NULL,
         procedure_id TEXT REFERENCES procedures(id),
         procedure_name TEXT NOT NULL,
+        odontogram_effect TEXT NOT NULL DEFAULT 'none',
         planned_price_minor INTEGER NOT NULL DEFAULT 0,
         status TEXT NOT NULL CHECK (status IN ('planned', 'in_progress', 'completed')),
         notes TEXT NOT NULL DEFAULT '',
@@ -2399,6 +2539,7 @@ export class ClinicDatabase {
         code TEXT NOT NULL UNIQUE COLLATE NOCASE,
         name TEXT NOT NULL,
         default_price_minor INTEGER NOT NULL DEFAULT 0,
+        odontogram_effect TEXT NOT NULL DEFAULT 'none',
         archived_at TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
@@ -2480,6 +2621,20 @@ export class ClinicDatabase {
       );
     `)
 
+    const clinicSettingColumns = db.pragma('table_info(clinic_settings)') as Row[]
+    if (!clinicSettingColumns.some((column) => column.name === 'logo_data_url')) {
+      db.exec(`ALTER TABLE clinic_settings ADD COLUMN logo_data_url TEXT`)
+    }
+    if (!clinicSettingColumns.some((column) => column.name === 'use_logo_colors')) {
+      db.exec(`ALTER TABLE clinic_settings ADD COLUMN use_logo_colors INTEGER NOT NULL DEFAULT 0`)
+    }
+    if (!clinicSettingColumns.some((column) => column.name === 'brand_theme_json')) {
+      db.exec(`ALTER TABLE clinic_settings ADD COLUMN brand_theme_json TEXT`)
+    }
+    if (!clinicSettingColumns.some((column) => column.name === 'cloud_backup_folder')) {
+      db.exec(`ALTER TABLE clinic_settings ADD COLUMN cloud_backup_folder TEXT`)
+    }
+
     const usersTable = db.prepare(`
       SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'
     `).get() as Row | undefined
@@ -2529,6 +2684,33 @@ export class ClinicDatabase {
     const patientColumns = db.pragma('table_info(patients)') as Row[]
     if (!patientColumns.some((column) => column.name === 'is_incomplete')) {
       db.exec(`ALTER TABLE patients ADD COLUMN is_incomplete INTEGER NOT NULL DEFAULT 0`)
+    }
+
+    const procedureColumns = db.pragma('table_info(procedures)') as Row[]
+    const addedProcedureEffect = !procedureColumns.some((column) => column.name === 'odontogram_effect')
+    if (addedProcedureEffect) {
+      db.exec(`ALTER TABLE procedures ADD COLUMN odontogram_effect TEXT NOT NULL DEFAULT 'none'`)
+      db.exec(`
+        UPDATE procedures
+        SET odontogram_effect = CASE UPPER(code)
+          WHEN 'EXTR' THEN 'extraction'
+          WHEN 'ENDO' THEN 'root_canal'
+          WHEN 'COUR' THEN 'crown'
+          ELSE 'none'
+        END
+      `)
+    }
+
+    const treatmentToothColumns = db.pragma('table_info(treatment_teeth)') as Row[]
+    if (!treatmentToothColumns.some((column) => column.name === 'odontogram_effect')) {
+      db.exec(`ALTER TABLE treatment_teeth ADD COLUMN odontogram_effect TEXT NOT NULL DEFAULT 'none'`)
+      db.exec(`
+        UPDATE treatment_teeth
+        SET odontogram_effect = COALESCE(
+          (SELECT p.odontogram_effect FROM procedures p WHERE p.id = treatment_teeth.procedure_id),
+          'none'
+        )
+      `)
     }
 
     const treatmentColumns = db.pragma('table_info(treatments)') as Row[]
@@ -2783,22 +2965,19 @@ export class ClinicDatabase {
       INSERT OR IGNORE INTO clinic_settings (id, updated_at) VALUES (1, ?)
     `).run(timestamp)
     db.prepare(`
-      UPDATE clinic_settings SET clinic_name = ? WHERE id = 1
-    `).run(FIXED_CLINIC_NAME)
-    db.prepare(`
-      INSERT OR REPLACE INTO meta (key, value) VALUES ('schema_version', '7')
+      INSERT OR REPLACE INTO meta (key, value) VALUES ('schema_version', '9')
     `).run()
 
     const procedureCount = db.prepare('SELECT count(*) AS count FROM procedures').get() as Row
     if (!procedureCount.count) {
       const insert = db.prepare(`
         INSERT INTO procedures (
-          id, code, name, default_price_minor, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?)
+          id, code, name, default_price_minor, odontogram_effect, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
       `)
       db.transaction(() => {
-        for (const [code, name, price] of DEFAULT_PROCEDURES) {
-          insert.run(randomUUID(), code, name, price, timestamp, timestamp)
+        for (const [code, name, price, odontogramEffect] of DEFAULT_PROCEDURES) {
+          insert.run(randomUUID(), code, name, price, odontogramEffect, timestamp, timestamp)
         }
       })()
     }

@@ -40,7 +40,7 @@ function encryptDatabase(source: Uint8Array, keyHex: string): Buffer {
 
 function decryptDatabase(source: Buffer, keyHex: string): Uint8Array {
   if (!source.subarray(0, MAGIC.length).equals(MAGIC)) {
-    throw new Error('Format de base Meridja invalide.')
+    throw new Error('Format de base Dentia invalide.')
   }
   const ivStart = MAGIC.length
   const tagStart = ivStart + IV_LENGTH

@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import { createHash, timingSafeEqual } from 'node:crypto'
 import { BrowserWindow, dialog, ipcMain } from 'electron'
 import { z } from 'zod'
 import type {
@@ -18,6 +19,28 @@ const appointmentDateTime = requiredText.refine(
   'Choisissez une heure par tranche de 15 minutes.'
 )
 const password = z.string().min(4, 'Le mot de passe doit contenir au moins 4 caractères.')
+const hexColor = z.string().regex(/^#[0-9a-f]{6}$/i, 'Couleur de thème invalide.')
+const brandThemeSchema = z.object({
+  brand: hexColor,
+  brandDark: hexColor,
+  brandSoft: hexColor,
+  accent: hexColor,
+  sidebar: hexColor,
+  sidebarDeep: hexColor,
+  background: hexColor,
+  surfaceMuted: hexColor,
+  ink: hexColor,
+  muted: hexColor,
+  muted2: hexColor,
+  line: hexColor,
+  lineStrong: hexColor,
+  tint: hexColor,
+  accentSoft: hexColor
+})
+const logoDataUrl = z.string()
+  .max(4_500_000, 'Le logo recadré est trop volumineux.')
+  .regex(/^data:image\/(?:png|jpeg|webp);base64,/i, 'Format de logo invalide.')
+  .nullable()
 const roleSchema = z.enum(['chief_doctor', 'doctor', 'assistant'])
 const statusSchema = z.enum([
   'scheduled',
@@ -35,6 +58,20 @@ const treatmentStatusSchema = z.enum([
   'cancelled'
 ])
 const treatmentToothStatusSchema = z.enum(['planned', 'in_progress', 'completed'])
+const odontogramEffectSchema = z.enum([
+  'none',
+  'root_canal',
+  'extraction',
+  'implant',
+  'crown',
+  'post_core',
+  'veneer',
+  'sealant'
+])
+const developerAccessHash = Buffer.from(
+  '4a8c6d77857b73bc88149148ea509d50c6108cc3d3fee24e96e8fbe74b638b07',
+  'hex'
+)
 
 const patientSchema = z.object({
   id: z.string().uuid().optional(),
@@ -157,7 +194,7 @@ function ok<T>(data: T): ApiResult<T> {
 function failure(error: unknown): ApiResult<never> {
   let message = error instanceof Error ? error.message : 'Une erreur inattendue est survenue.'
   if (message.includes('UNIQUE constraint failed: users.username')) {
-    message = 'Ce nom d’utilisateur existe déjà.'
+    message = 'Ce compte existe déjà.'
   } else if (message.includes('UNIQUE constraint failed: procedures.code')) {
     message = 'Ce code d’acte existe déjà.'
   } else if (error instanceof z.ZodError) {
@@ -212,20 +249,46 @@ export function registerIpcHandlers(context: HandlerContext): void {
     return requireUser()
   }
   const changed = (): void => scheduleAutomaticBackup()
+  let activationFailures = 0
+  let activationBlockedUntil = 0
 
   register('app:bootstrap', () => ({
+    needsDeveloperAccess: !database.hasUsers() && !database.hasDeveloperAccess(),
     needsSetup: !database.hasUsers(),
     session: getSession(),
     clinic: database.hasUsers() ? database.getSettings() : null
   }))
 
+  register('auth:activate-developer-access', (raw: unknown) => {
+    if (database.hasUsers() || database.hasDeveloperAccess()) return
+    if (Date.now() < activationBlockedUntil) {
+      throw new Error('Trop de tentatives. Réessayez dans quelques instants.')
+    }
+    const code = z.string().trim().regex(/^\d{5}$/, 'Saisissez le code d’accès à 5 chiffres.').parse(raw)
+    const candidate = createHash('sha256').update(code).digest()
+    if (!timingSafeEqual(candidate, developerAccessHash)) {
+      activationFailures += 1
+      if (activationFailures >= 5) {
+        activationBlockedUntil = Date.now() + 30_000
+        activationFailures = 0
+      }
+      throw new Error('Code d’accès développeur incorrect.')
+    }
+    activationFailures = 0
+    activationBlockedUntil = 0
+    database.grantDeveloperAccess()
+  })
+
   register('auth:setup', (raw: unknown) => {
     const input = z.object({
+      clinicName: requiredText,
       doctorName: requiredText,
-      username: requiredText.min(3),
       password,
       phone: z.string().optional(),
-      address: z.string().optional()
+      address: z.string().optional(),
+      logoDataUrl: logoDataUrl.optional(),
+      useLogoColors: z.boolean().optional(),
+      brandTheme: brandThemeSchema.nullable().optional()
     }).parse(raw)
     const session = database.setup(input)
     setSession(session)
@@ -234,13 +297,13 @@ export function registerIpcHandlers(context: HandlerContext): void {
   })
 
   register('auth:login', (raw: unknown) => {
-    const input = z.object({ username: requiredText, password: z.string() }).parse(raw)
-    const session = database.authenticate(input.username, input.password)
+    const input = z.object({ userId: z.string().uuid(), password: z.string() }).parse(raw)
+    const session = database.authenticate(input.userId, input.password)
     if (!session) {
       database.audit(null, 'auth.login_failed', 'user', null, {
-        username: input.username
+        userId: input.userId
       })
-      throw new Error('Nom d’utilisateur ou mot de passe incorrect.')
+      throw new Error('Nom ou mot de passe incorrect.')
     }
     setSession(session)
     database.audit(session.id, 'auth.login', 'user', session.id, {})
@@ -398,9 +461,9 @@ export function registerIpcHandlers(context: HandlerContext): void {
     const session = requireChiefDoctor()
     const input = z.object({
       id: z.string().uuid().optional(),
-      code: requiredText,
       name: requiredText,
-      defaultPriceMinor: z.number().int().min(0)
+      defaultPriceMinor: z.number().int().min(0),
+      odontogramEffect: odontogramEffectSchema.default('none')
     }).parse(raw)
     const id = database.saveProcedure(input, session.id)
     changed()
@@ -425,11 +488,15 @@ export function registerIpcHandlers(context: HandlerContext): void {
   register('settings:update', (raw: unknown) => {
     const session = requireChiefDoctor()
     const input = z.object({
+      clinicName: requiredText.optional(),
       doctorName: z.string().optional(),
       phone: z.string().optional(),
       address: z.string().optional(),
       currency: z.string().optional(),
-      locale: z.string().optional()
+      locale: z.string().optional(),
+      logoDataUrl: logoDataUrl.optional(),
+      useLogoColors: z.boolean().optional(),
+      brandTheme: brandThemeSchema.nullable().optional()
     }).parse(raw)
     database.updateSettings(input, session.id)
     changed()
@@ -452,7 +519,6 @@ export function registerIpcHandlers(context: HandlerContext): void {
   register('users:create', (raw: unknown) => {
     const session = requireChiefDoctor()
     const input = z.object({
-      username: requiredText.min(3),
       displayName: requiredText,
       password,
       role: roleSchema
@@ -503,22 +569,39 @@ export function registerIpcHandlers(context: HandlerContext): void {
     return result.canceled ? null : result.filePaths[0]
   })
 
+  register('backup:choose-file', async () => {
+    if (database.hasUsers()) requireChiefDoctor()
+    const result = await dialog.showOpenDialog(window, {
+      title: 'Choisir une sauvegarde à restaurer',
+      properties: ['openFile'],
+      filters: [{ name: 'Sauvegarde Dentia', extensions: ['dentalbackup'] }]
+    })
+    return result.canceled ? null : result.filePaths[0] || null
+  })
+
   register('backup:configure', async (raw: unknown) => {
     const session = requireChiefDoctor()
     const input = z.object({
-      folder: requiredText,
+      localFolder: requiredText,
+      cloudFolder: text.nullable().optional(),
       password
     }).parse(raw)
     if (!database.verifyUserPassword(session.id, input.password)) {
       throw new Error('Le mot de passe de votre session est incorrect.')
     }
-    if (!fs.existsSync(input.folder)) fs.mkdirSync(input.folder, { recursive: true })
+    const localFolder = path.resolve(input.localFolder)
+    const cloudFolder = input.cloudFolder ? path.resolve(input.cloudFolder) : null
+    if (cloudFolder && cloudFolder.toLowerCase() === localFolder.toLowerCase()) {
+      throw new Error('Choisissez deux dossiers différents pour les copies locale et cloud.')
+    }
+    if (!fs.existsSync(localFolder)) fs.mkdirSync(localFolder, { recursive: true })
     database.configureBackup(
-      path.resolve(input.folder),
+      localFolder,
+      cloudFolder,
       backup.protectPassphrase(input.password),
       session.id
     )
-    await backup.createConfigured('manual', session.id)
+    return backup.createConfigured('manual', session.id)
   })
 
   register('backup:create', () => {
@@ -534,28 +617,31 @@ export function registerIpcHandlers(context: HandlerContext): void {
     }
     const result = await dialog.showSaveDialog(window, {
       title: 'Exporter le cabinet',
-      defaultPath: `meridja-export-${new Date().toISOString().slice(0, 10)}.dentalbackup`,
-      filters: [{ name: 'Sauvegarde Meridja', extensions: ['dentalbackup'] }]
+      defaultPath: `dentia-export-${new Date().toISOString().slice(0, 10)}.dentalbackup`,
+      filters: [{ name: 'Sauvegarde Dentia', extensions: ['dentalbackup'] }]
     })
     if (result.canceled || !result.filePath) return null
     return backup.createExport(result.filePath, currentPassword, session.id)
   })
 
   register('backup:restore', async (raw: unknown) => {
-    const currentPassword = z.object({ password }).parse(raw).password
+    const input = z.object({
+      filePath: requiredText,
+      backupPassword: password,
+      authorizationPassword: password.optional()
+    }).parse(raw)
     if (database.hasUsers()) {
       const session = requireChiefDoctor()
-      if (!database.verifyUserPassword(session.id, currentPassword)) {
+      if (!input.authorizationPassword ||
+          !database.verifyUserPassword(session.id, input.authorizationPassword)) {
         throw new Error('Le mot de passe de votre session est incorrect.')
       }
     }
-    const result = await dialog.showOpenDialog(window, {
-      title: 'Restaurer un cabinet',
-      properties: ['openFile'],
-      filters: [{ name: 'Sauvegarde Meridja', extensions: ['dentalbackup'] }]
-    })
-    if (result.canceled || !result.filePaths[0]) return { restored: false }
-    await backup.restore(result.filePaths[0], currentPassword)
+    const filePath = path.resolve(input.filePath)
+    if (path.extname(filePath).toLowerCase() !== '.dentalbackup' || !fs.existsSync(filePath)) {
+      throw new Error('Sélectionnez un fichier de sauvegarde valide.')
+    }
+    await backup.restore(filePath, input.backupPassword)
     setSession(null)
     return { restored: true }
   })

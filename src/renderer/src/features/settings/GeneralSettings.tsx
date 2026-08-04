@@ -1,7 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { FIXED_CLINIC_NAME } from '../../../../shared/branding'
 import type { ClinicSettings } from '../../../../shared/types'
-import { ClinicBrand } from '../../components/branding/ClinicBrand'
+import { BrandingConfigurator } from '../../components/branding/BrandingConfigurator'
 import { Button } from '../../components/ui/Button'
 import { Field, Input } from '../../components/ui/FormField'
 import { useToast } from '../../components/ui/Toast'
@@ -25,9 +24,13 @@ export function GeneralSettings({ onUpdated }: { onUpdated: () => void }) {
     try {
       setSaving(true)
       unwrap(await window.clinic.updateSettings({
+        clinicName: form.clinicName,
         doctorName: form.doctorName,
         phone: form.phone,
-        address: form.address
+        address: form.address,
+        logoDataUrl: form.logoDataUrl,
+        useLogoColors: form.useLogoColors,
+        brandTheme: form.brandTheme
       }))
       notify('Informations du cabinet enregistrées.')
       onUpdated()
@@ -41,17 +44,16 @@ export function GeneralSettings({ onUpdated }: { onUpdated: () => void }) {
   return (
     <form className="settings-form" onSubmit={submit}>
       <div className="settings-section-heading">
-        <div><h2>Informations du centre</h2><p>Les coordonnées restent modifiables, tandis que l’identité Meridja est fixe.</p></div>
-      </div>
-      <div className="fixed-clinic-settings">
-        <ClinicBrand className="clinic-brand--settings" />
-        <div>
-          <span>Identité de l’application</span>
-          <strong>{FIXED_CLINIC_NAME}</strong>
-          <small>Le nom et le logo sont verrouillés pour ce centre.</small>
-        </div>
+        <div><h2>Informations du cabinet</h2><p>Coordonnées, logo et couleurs utilisés dans toute l’application.</p></div>
       </div>
       <div className="form-grid form-grid--2">
+        <Field label="Nom du cabinet" required>
+          <Input
+            value={form.clinicName}
+            onChange={(event) => setForm({ ...form, clinicName: event.target.value })}
+            required
+          />
+        </Field>
         <Field label="Nom du docteur" required>
           <Input
             value={form.doctorName}
@@ -75,6 +77,15 @@ export function GeneralSettings({ onUpdated }: { onUpdated: () => void }) {
           onChange={(event) => setForm({ ...form, address: event.target.value })}
         />
       </Field>
+      <BrandingConfigurator
+        clinicName={form.clinicName}
+        value={{
+          logoDataUrl: form.logoDataUrl,
+          useLogoColors: form.useLogoColors,
+          brandTheme: form.brandTheme
+        }}
+        onChange={(value) => setForm({ ...form, ...value })}
+      />
       <div className="settings-form__actions">
         <Button type="submit" loading={saving}>Enregistrer les modifications</Button>
       </div>

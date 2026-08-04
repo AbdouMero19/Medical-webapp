@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useState } from 'react'
 import type {
   BootstrapState,
+  ClinicSettings,
   SessionUser
 } from '../../shared/types'
 import { ClinicBrand } from './components/branding/ClinicBrand'
 import { AppShell, type PageId } from './components/layout/AppShell'
 import { useToast } from './components/ui/Toast'
 import { LoginScreen } from './features/auth/LoginScreen'
+import { DeveloperAccessScreen } from './features/auth/DeveloperAccessScreen'
 import { SetupScreen } from './features/auth/SetupScreen'
 import { DashboardPage } from './pages/DashboardPage'
 import { AppointmentsPage } from './pages/AppointmentsPage'
@@ -16,6 +18,7 @@ import { ArchivePage } from './pages/ArchivePage'
 import { AuditPage } from './pages/AuditPage'
 import { SettingsPage } from './pages/SettingsPage'
 import { errorMessage, unwrap } from './lib/api'
+import { applyBranding } from './lib/branding'
 
 export default function App() {
   const notify = useToast()
@@ -41,6 +44,10 @@ export default function App() {
     void bootstrap()
   }, [bootstrap])
 
+  useEffect(() => {
+    applyBranding(boot?.clinic)
+  }, [boot?.clinic])
+
   if (loading || !boot) {
     return (
       <div className="splash">
@@ -52,6 +59,9 @@ export default function App() {
   }
 
   if (boot.needsSetup) {
+    if (boot.needsDeveloperAccess) {
+      return <DeveloperAccessScreen onActivated={() => { void bootstrap() }} />
+    }
     return (
       <SetupScreen
         onComplete={() => { void bootstrap() }}
@@ -63,6 +73,7 @@ export default function App() {
   if (!boot.session) {
     return (
       <LoginScreen
+        clinic={boot.clinic as ClinicSettings}
         onLogin={(session: SessionUser) =>
           setBoot((current) => current ? { ...current, session } : current)}
       />
@@ -109,6 +120,7 @@ export default function App() {
       onNavigate={navigate}
       onLock={lock}
       user={boot.session}
+      clinic={boot.clinic as ClinicSettings}
     >
       {pageContent}
     </AppShell>

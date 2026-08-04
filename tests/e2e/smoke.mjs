@@ -5,6 +5,8 @@ import { _electron as electron } from 'playwright'
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dentia-smoke-'))
 const backupDir = path.join(dataDir, 'backups')
+const cloudBackupDir = path.join(dataDir, 'cloud-backups')
+const unavailableCloudTarget = path.join(dataDir, 'unavailable-cloud-target')
 const screenshotPath = path.join(dataDir, 'dashboard.png')
 const launchEnv = { ...process.env, DENTIA_DATA_DIR: dataDir }
 delete launchEnv.ELECTRON_RUN_AS_NODE
@@ -27,27 +29,76 @@ async function launch() {
 
 try {
   let page = await launch()
+  await page.getByLabel('Code d’accès').fill('11111')
+  await page.getByRole('button', { name: 'Autoriser et continuer' }).click()
+  await page.getByText('Code d’accès développeur incorrect.').waitFor()
+  if (await page.getByLabel('Nom du cabinet').count()) {
+    throw new Error('The initial clinic configuration was accessible without the developer code.')
+  }
+  await page.getByLabel('Code d’accès').fill('85207')
+  await page.getByRole('button', { name: 'Autoriser et continuer' }).click()
+  await page.getByLabel('Nom du cabinet').waitFor()
+  await page.getByLabel('Nom du cabinet').fill('Cabinet Dentaire El Amal')
   await page.getByLabel('Nom du docteur').fill('Dr. Amel Benali')
   await page.getByLabel('Téléphone').fill('0550 12 34 56')
+  await page.locator('.branding-configurator input[type="file"]').setInputFiles(path.join(process.cwd(), 'build', 'icon.png'))
+  await page.getByRole('heading', { name: 'Recadrer le logo' }).waitFor()
+  await page.getByLabel('Zoom').fill('1.24')
+  const cropCanvas = page.locator('.logo-cropper canvas')
+  const cropBox = await cropCanvas.boundingBox()
+  if (!cropBox) throw new Error('The draggable logo crop area is unavailable.')
+  await page.mouse.move(cropBox.x + cropBox.width / 2, cropBox.y + cropBox.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(cropBox.x + cropBox.width / 2 + 28, cropBox.y + cropBox.height / 2 - 20, { steps: 4 })
+  await page.mouse.up()
+  const rightCropHandle = page.getByRole('button', { name: 'Redimensionner depuis le côté droit' })
+  const rightHandleBox = await rightCropHandle.boundingBox()
+  if (!rightHandleBox) throw new Error('The free-form crop handles are unavailable.')
+  await page.mouse.move(rightHandleBox.x + rightHandleBox.width / 2, rightHandleBox.y + rightHandleBox.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(rightHandleBox.x + rightHandleBox.width / 2 + 30, rightHandleBox.y + rightHandleBox.height / 2, { steps: 4 })
+  await page.mouse.up()
+  if (!(await page.getByLabel(/Retirer automatiquement/).isChecked())) {
+    throw new Error('Local background removal is not enabled by default.')
+  }
+  if (await page.getByText('Horizontal', { exact: true }).count() || await page.getByText('Vertical', { exact: true }).count()) {
+    throw new Error('The old position sliders are still visible in the logo cropper.')
+  }
+  await page.getByRole('button', { name: 'Utiliser ce cadrage' }).click()
+  await page.getByRole('button', { name: /Garder les couleurs Dentia/ }).waitFor()
+  const croppedLogo = await page.locator('.branding-preview img').evaluate(async (element) => {
+    const image = element
+    if (!image.complete) await new Promise((resolve) => image.addEventListener('load', resolve, { once: true }))
+    const canvas = document.createElement('canvas')
+    canvas.width = image.naturalWidth
+    canvas.height = image.naturalHeight
+    const context = canvas.getContext('2d')
+    context.drawImage(image, 0, 0)
+    return {
+      width: image.naturalWidth,
+      height: image.naturalHeight,
+      cornerAlpha: context.getImageData(0, 0, 1, 1).data[3]
+    }
+  })
+  if (croppedLogo.width === croppedLogo.height) throw new Error('The logo crop is still forced to a square.')
+  if (croppedLogo.cornerAlpha > 20) throw new Error('The uniform logo background was not removed locally.')
+  await page.getByRole('button', { name: /Garder les couleurs Dentia/ }).click()
   await page.getByRole('button', { name: 'Continuer' }).click()
-  await page.getByLabel('Nom d’utilisateur').fill('docteur')
+  if (await page.getByLabel('Nom d’utilisateur').count()) {
+    throw new Error('The first-run setup still requests a username.')
+  }
   await page.getByLabel('Mot de passe').fill('1234')
   await page.getByRole('button', { name: 'Créer le cabinet' }).click()
   await page.getByRole('heading', { name: /voici votre journée/i }).waitFor()
-  await page.locator('.clinic-brand--sidebar img[alt="Meridja Dental Center logo"]').waitFor()
-  await page.getByText('Meridja Dental Center', { exact: true }).first().waitFor()
-  if (await page.getByText('Dentia', { exact: true }).count()) {
-    throw new Error('Legacy Dentia branding is still visible.')
-  }
-  const fixedClinicName = await page.evaluate(async () => {
-    const update = await window.clinic.updateSettings({ clinicName: 'Another clinic' })
-    if (!update.ok) throw new Error(update.error)
+  await page.locator('.clinic-brand--sidebar img[alt="Logo Cabinet Dentaire El Amal"]').waitFor()
+  await page.getByText('Cabinet Dentaire El Amal', { exact: true }).first().waitFor()
+  const initialBranding = await page.evaluate(async () => {
     const settings = await window.clinic.getSettings()
     if (!settings.ok) throw new Error(settings.error)
-    return settings.data.clinicName
+    return settings.data
   })
-  if (fixedClinicName !== 'Meridja Dental Center') {
-    throw new Error(`The fixed clinic identity was changed to: ${fixedClinicName}`)
+  if (!initialBranding.logoDataUrl || initialBranding.useLogoColors || !initialBranding.brandTheme) {
+    throw new Error('The cropped logo or the keep-Dentia-colors choice was not persisted.')
   }
   const startsMaximized = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.isMaximized())
   if (!startsMaximized) throw new Error('The application window did not start maximized.')
@@ -58,21 +109,18 @@ try {
 
   const staff = await page.evaluate(async () => {
     const doctor = await window.clinic.createUser({
-      username: 'docteur-deux',
       displayName: 'Dr. Samir Test',
       password: '1234',
       role: 'doctor'
     })
     if (!doctor.ok) throw new Error(doctor.error)
     const assistant = await window.clinic.createUser({
-      username: 'assistante',
       displayName: 'Assistante Test',
       password: '1234',
       role: 'assistant'
     })
     if (!assistant.ok) throw new Error(assistant.error)
     const secondChief = await window.clinic.createUser({
-      username: 'chef-deux',
       displayName: 'Dr. Chef Deux',
       password: '1234',
       role: 'chief_doctor'
@@ -89,11 +137,108 @@ try {
     throw new Error('A chief doctor could not create another chief doctor account.')
   }
   await page.getByRole('button', { name: 'Paramètres', exact: true }).click()
-  await page.getByText('Le nom et le logo sont verrouillés pour ce centre.').waitFor()
-  if (await page.getByLabel('Nom du cabinet').count()) {
-    throw new Error('The fixed clinic name is still editable in settings.')
+  await page.getByLabel('Nom du cabinet').waitFor()
+  await page.getByLabel('Nom du cabinet').fill('Meridja Dental Center')
+  await page.getByRole('button', { name: /Adapter au logo/ }).click()
+  await page.getByRole('button', { name: 'Enregistrer les modifications' }).click()
+  await page.getByText('Informations du cabinet enregistrées.').waitFor()
+  const automaticBranding = await page.evaluate(async () => {
+    const settings = await window.clinic.getSettings()
+    if (!settings.ok) throw new Error(settings.error)
+    return settings.data
+  })
+  if (!automaticBranding.useLogoColors || !automaticBranding.brandTheme) {
+    throw new Error('The automatically extracted logo theme was not enabled.')
+  }
+  await page.getByRole('button', { name: /Sauvegardes/ }).click()
+  await page.getByRole('heading', { name: 'Sauvegarde et transfert', exact: true }).waitFor()
+  await page.getByRole('button', { name: 'Configurer', exact: true }).click()
+  await page.getByLabel('Dossier local').waitFor()
+  await page.getByLabel('Dossier cloud').waitFor()
+  if ((await page.getByLabel('Dossier local').getAttribute('required')) === null) {
+    throw new Error('The local backup destination is not required in the configuration form.')
+  }
+  if (await page.getByLabel('Dossier cloud').getAttribute('required')) {
+    throw new Error('The cloud backup destination is incorrectly required.')
+  }
+  await page.getByRole('button', { name: 'Annuler', exact: true }).click()
+  await page.getByRole('button', { name: /Actes et prix/ }).click()
+  await page.getByRole('button', { name: 'Nouvel acte' }).click()
+  if (await page.getByLabel('Code', { exact: true }).count()) {
+    throw new Error('The procedure form still exposes an obsolete procedure code.')
+  }
+  const visualEffectOptions = page.getByRole('radio')
+  if (await visualEffectOptions.count() !== 8) {
+    throw new Error('The procedure form does not show every visual effect as a preview option.')
+  }
+  const implantEffectOption = page.getByRole('radio', { name: /Implant/ })
+  await implantEffectOption.click()
+  if (await implantEffectOption.getAttribute('aria-checked') !== 'true') {
+    throw new Error('The procedure visual-effect preview could not be selected.')
+  }
+  const implantPreview = await implantEffectOption.locator('img').evaluate((image) => {
+    const source = image.getAttribute('src') || ''
+    const svg = source.startsWith('data:image/svg+xml')
+      ? decodeURIComponent(source.slice(source.indexOf(',') + 1))
+      : ''
+    const implant = svg.match(/<[^>]+\bid="implant"[^>]*>/)
+    const tooth = svg.match(/<[^>]+\bid="tooth"[^>]*>/)
+    return Boolean(
+      implant && !/display\s*:\s*none/i.test(implant[0])
+      && tooth && /display\s*:\s*none/i.test(tooth[0])
+    )
+  })
+  if (!implantPreview) throw new Error('The implant option does not contain its rendered tooth preview.')
+
+  const extractionEffectOption = page.getByRole('radio', { name: /Extraction/ })
+  await extractionEffectOption.click()
+  const extractionPreview = await extractionEffectOption.locator('img').evaluate((image) => {
+    const source = image.getAttribute('src') || ''
+    const svg = source.startsWith('data:image/svg+xml')
+      ? decodeURIComponent(source.slice(source.indexOf(',') + 1))
+      : ''
+    const isVisible = (id) => {
+      const element = svg.match(new RegExp(`<[^>]+\\bid="${id}"[^>]*>`))
+      return Boolean(element && !/display\s*:\s*none/i.test(element[0]))
+    }
+    return {
+      tooth: isVisible('tooth'),
+      redX: isVisible('extraction-plan'),
+      removedTooth: isVisible('no-tooth-after-extraction')
+    }
+  })
+  if (!extractionPreview.tooth || !extractionPreview.redX || extractionPreview.removedTooth) {
+    throw new Error(`Extraction is not shown as a red X over the retained tooth: ${JSON.stringify(extractionPreview)}`)
+  }
+
+  const previewSvg = async (option) => option.locator('img').evaluate((image) => {
+    const source = image.getAttribute('src') || ''
+    return source.startsWith('data:image/svg+xml')
+      ? decodeURIComponent(source.slice(source.indexOf(',') + 1))
+      : ''
+  })
+  const crownSvg = await previewSvg(page.getByRole('radio', { name: /Couronne/ }))
+  const veneerSvg = await previewSvg(page.getByRole('radio', { name: /Facette/ }))
+  if (!crownSvg.includes('#feffbf') || !veneerSvg.includes('#d9f2fb')) {
+    throw new Error('Crown and veneer previews do not use clearly distinct materials.')
+  }
+  const rootCanalSvg = await previewSvg(page.getByRole('radio', { name: /Traitement canalaire/ }))
+  const postCoreSvg = await previewSvg(page.getByRole('radio', { name: /Tenon et faux-moignon/ }))
+  if (!rootCanalSvg.includes('#388aca') || !postCoreSvg.includes('#aab5bd')) {
+    throw new Error('Root-canal and post/core previews do not use clearly distinct materials.')
+  }
+  await page.getByRole('button', { name: 'Annuler', exact: true }).click()
+  const procedureRows = page.locator('.settings-row--procedure')
+  if (!await procedureRows.count() || await procedureRows.locator('.procedure-list-preview img').count() !== await procedureRows.count()) {
+    throw new Error('Procedure catalogue rows do not all contain their visual preview.')
   }
   await page.getByRole('button', { name: /Utilisateurs/ }).click()
+  await page.getByRole('button', { name: 'Nouveau compte', exact: true }).click()
+  if (await page.getByLabel('Nom d’utilisateur').count()) {
+    throw new Error('The staff account form still exposes a username.')
+  }
+  await page.getByLabel('Nom').waitFor()
+  await page.getByRole('button', { name: 'Annuler', exact: true }).click()
   const doctorUserRow = page.locator('.settings-row').filter({ hasText: 'Dr. Samir Test' })
   await doctorUserRow.getByTitle('Définir un nouveau mot de passe').click()
   await page.getByLabel(/^Nouveau mot de passe/).fill('5678')
@@ -203,6 +348,53 @@ try {
       }]
     })
     if (!payment.ok) throw new Error(payment.error)
+
+    const visualProcedures = [
+      { name: 'Endodontie visuelle', odontogramEffect: 'root_canal' },
+      { name: 'Tenon visuel', odontogramEffect: 'post_core' },
+      { name: 'Couronne visuelle', odontogramEffect: 'crown' }
+    ]
+    for (const visualProcedure of visualProcedures) {
+      const savedProcedure = await window.clinic.saveProcedure({
+        ...visualProcedure,
+        defaultPriceMinor: 0
+      })
+      if (!savedProcedure.ok) throw new Error(savedProcedure.error)
+      const visualTreatment = await window.clinic.saveTreatment({
+        patientId: id,
+        title: visualProcedure.name,
+        diagnosis: '',
+        description: 'Contrôle du plan dentaire superposé',
+        scope: 'selected',
+        startedAt: localDate,
+        teeth: [{
+          toothCode: '16',
+          procedureId: savedProcedure.data.id,
+          procedureName: visualProcedure.name,
+          plannedPriceMinor: 0,
+          notes: ''
+        }]
+      })
+      if (!visualTreatment.ok) throw new Error(visualTreatment.error)
+      const updatedDetail = await window.clinic.getPatient(id)
+      if (!updatedDetail.ok) throw new Error(updatedDetail.error)
+      const visualTooth = updatedDetail.data.treatments
+        .find((item) => item.id === visualTreatment.data.id)?.teeth[0]
+      if (!visualTooth) throw new Error('Visual treatment tooth was not created.')
+      const visualProgress = await window.clinic.addTreatmentProgress({
+        treatmentId: visualTreatment.data.id,
+        progressDate: localDate,
+        generalNotes: '',
+        statusAfter: 'completed',
+        teeth: [{
+          treatmentToothId: visualTooth.id,
+          toothCode: '16',
+          notes: '',
+          statusAfter: 'completed'
+        }]
+      })
+      if (!visualProgress.ok) throw new Error(visualProgress.error)
+    }
   }, patientId)
 
   const guestAppointment = await page.evaluate(async (doctorId) => {
@@ -277,18 +469,35 @@ try {
     return { id: result.data.id, name: 'Nadia Bensalem' }
   }, { doctorId: staff.doctorId, patientId })
 
-  await page.evaluate(async ({ folder }) => {
+  fs.writeFileSync(unavailableCloudTarget, 'This file intentionally blocks creation of a cloud directory.')
+  await page.evaluate(async ({ localFolder, cloudFolder, validCloudFolder }) => {
     const rejected = await window.clinic.configureBackup({
-      folder,
+      localFolder,
+      cloudFolder: null,
       password: '9999'
     })
     if (rejected.ok) throw new Error('Backup settings accepted a password other than the signed-in chief password.')
+
+    const localOnlyResult = await window.clinic.configureBackup({
+      localFolder,
+      cloudFolder,
+      password: '1234'
+    })
+    if (!localOnlyResult.ok) throw new Error(localOnlyResult.error)
+    if (localOnlyResult.data.status !== 'success' || localOnlyResult.data.cloudCopyStatus !== 'failed') {
+      throw new Error('An unavailable cloud folder incorrectly invalidated the verified local backup.')
+    }
+
     const configured = await window.clinic.configureBackup({
-      folder,
+      localFolder,
+      cloudFolder: validCloudFolder,
       password: '1234'
     })
     if (!configured.ok) throw new Error(configured.error)
-  }, { folder: backupDir })
+    if (configured.data.status !== 'success' || configured.data.cloudCopyStatus !== 'success') {
+      throw new Error('The local and cloud backup copies were not both verified.')
+    }
+  }, { localFolder: backupDir, cloudFolder: unavailableCloudTarget, validCloudFolder: cloudBackupDir })
 
   const financialOverview = await page.evaluate(async () => {
     if (typeof window.clinic.voidPayment !== 'undefined') {
@@ -853,10 +1062,20 @@ try {
   if (!fs.readdirSync(backupDir).some((file) => file.endsWith('.dentalbackup'))) {
     throw new Error('No encrypted backup was created.')
   }
+  if (!fs.readdirSync(cloudBackupDir).some((file) => file.endsWith('.dentalbackup'))) {
+    throw new Error('No encrypted copy was created in the optional cloud-synced folder.')
+  }
 
   await app.close()
   page = await launch()
-  await page.getByLabel('Nom d’utilisateur').selectOption('assistante')
+  if (await page.getByLabel('Code d’accès').count()) {
+    throw new Error('The developer code was requested again after the first installation.')
+  }
+  const restartedBootstrap = await page.evaluate(() => window.clinic.bootstrap())
+  if (!restartedBootstrap.ok || restartedBootstrap.data.clinic?.clinicName !== 'Meridja Dental Center') {
+    throw new Error('The configured clinic name did not survive an application restart.')
+  }
+  await page.getByLabel('Nom').selectOption({ label: 'Assistante Test · Assistant(e)' })
   await page.getByLabel('Mot de passe').fill('1234')
   await page.getByRole('button', { name: 'Ouvrir la session' }).click()
   if (await page.getByRole('button', { name: 'Paiements', exact: true }).count()) {
@@ -892,6 +1111,28 @@ try {
   await page.getByText('Bensalem Nadia').click()
   await page.getByRole('button', { name: 'Plan général' }).click()
   await page.getByRole('heading', { name: 'Plan général' }).waitFor()
+  const stackedToothLayers = await page
+    .getByRole('button', { name: 'Dent 16, sélectionnée' })
+    .locator('img')
+    .evaluate((image) => {
+      const source = image.getAttribute('src') || ''
+      const svg = source.startsWith('data:image/svg+xml')
+        ? decodeURIComponent(source.slice(source.indexOf(',') + 1))
+        : ''
+      const isVisible = (id) => {
+        const match = svg.match(new RegExp(`<[^>]+\\bid="${id}"[^>]*>`))
+        return Boolean(match && !/display\s*:\s*none/i.test(match[0]))
+      }
+      return {
+        generated: Boolean(svg),
+        rootCanal: isVisible('endo-filling'),
+        postCore: isVisible('endo-metal-pin'),
+        crown: isVisible('zircon-crown')
+      }
+    })
+  if (!Object.values(stackedToothLayers).every(Boolean)) {
+    throw new Error(`Compatible odontogram effects did not stack: ${JSON.stringify(stackedToothLayers)}`)
+  }
   await page.getByRole('button', { name: 'Dent 16, sélectionnée' }).click()
   await page.locator('.general-plan__treatment-card').filter({ hasText: '16' }).first().click()
   await page.getByRole('heading', { name: 'Traitements', exact: true }).waitFor()
@@ -951,6 +1192,21 @@ try {
   ) {
     throw new Error('The treatment form did not limit the selection to one tooth.')
   }
+  const treatmentDialog = page.locator('.modal').filter({
+    has: page.getByRole('heading', { name: 'Nouveau traitement', exact: true })
+  })
+  await treatmentDialog.locator('.treatment-tooth-plan select').selectOption({ label: 'Endodontie visuelle' })
+  const treatmentPreview = await treatmentDialog.locator('.treatment-tooth-plan__preview img').evaluate((image) => {
+    const source = image.getAttribute('src') || ''
+    const svg = source.startsWith('data:image/svg+xml')
+      ? decodeURIComponent(source.slice(source.indexOf(',') + 1))
+      : ''
+    const layer = svg.match(/<[^>]+\bid="endo-filling-incomplete"[^>]*>/)
+    return Boolean(layer && !/display\s*:\s*none/i.test(layer[0]))
+  })
+  if (!treatmentPreview) {
+    throw new Error('Selecting a visual procedure did not update the treatment-form tooth preview.')
+  }
   await page.getByRole('button', { name: 'Annuler' }).click()
   await page.getByRole('button', { name: 'Patients', exact: true }).click()
   await page.getByRole('heading', { name: 'Patients', exact: true }).waitFor()
@@ -959,7 +1215,7 @@ try {
 
   await app.close()
   page = await launch()
-  await page.getByLabel('Nom d’utilisateur').selectOption('docteur-deux')
+  await page.getByLabel('Nom').selectOption({ label: 'Dr. Samir Test · Docteur' })
   await page.getByLabel('Mot de passe').fill('5678')
   await page.getByRole('button', { name: 'Ouvrir la session' }).click()
   await page.getByRole('button', { name: 'Paiements', exact: true }).waitFor()
@@ -976,14 +1232,70 @@ try {
     throw new Error('Clinical audit event was not persisted.')
   }
 
+  await app.close()
+  page = await launch()
+  await page.getByLabel('Nom').selectOption({ label: 'Dr. Amel Benali · Chef docteur' })
+  await page.getByLabel('Mot de passe').fill('1234')
+  await page.getByRole('button', { name: 'Ouvrir la session' }).click()
+  const chiefId = await page.evaluate(async () => {
+    const users = await window.clinic.listUsers()
+    if (!users.ok) throw new Error(users.error)
+    const chief = users.data.find((user) => user.displayName === 'Dr. Amel Benali')
+    if (!chief) throw new Error('Original chief doctor not found.')
+    const changed = await window.clinic.changeUserPassword({ id: chief.id, newPassword: '2468' })
+    if (!changed.ok) throw new Error(changed.error)
+    return chief.id
+  })
+  if (!chiefId) throw new Error('Chief password could not be changed for restore separation test.')
+  const backupFilePath = path.join(backupDir, fs.readdirSync(backupDir).find((file) => file.endsWith('.dentalbackup')))
+  const separatedRestore = await page.evaluate(async (filePath) => {
+    const denied = await window.clinic.restoreBackup({
+      filePath,
+      authorizationPassword: '9999',
+      backupPassword: '1234'
+    })
+    if (denied.ok) throw new Error('Restore accepted an invalid current-session authorization password.')
+    return window.clinic.restoreBackup({
+      filePath,
+      authorizationPassword: '2468',
+      backupPassword: '1234'
+    })
+  }, backupFilePath)
+  if (!separatedRestore.ok || !separatedRestore.data.restored) {
+    throw new Error(separatedRestore.ok ? 'Restore did not complete.' : separatedRestore.error)
+  }
+  await page.reload()
+  await page.getByLabel('Nom').selectOption({ label: 'Dr. Amel Benali · Chef docteur' })
+  await page.getByLabel('Mot de passe').fill('1234')
+  await page.getByRole('button', { name: 'Ouvrir la session' }).click()
+  const restoredBranding = await page.evaluate(() => window.clinic.getSettings())
+  if (!restoredBranding.ok || !restoredBranding.data.logoDataUrl || !restoredBranding.data.brandTheme) {
+    throw new Error('The restored backup did not include the saved logo and theme.')
+  }
+
   console.log(JSON.stringify({
     ok: true,
     dataDir,
     screenshotPath,
     checks: [
       'first-run setup',
-      'fixed Meridja clinic identity and bundled logo',
-      'logo-derived blue application palette',
+      'name-only staff accounts and login',
+      'one-time developer activation gate',
+      'invalid developer-code rejection',
+      'Dentia fallback branding',
+      'local logo upload and cropping',
+      'direct logo dragging with zoom-only slider',
+      'free-form side and corner logo cropping',
+      'offline uniform-background removal',
+      'automatic logo-derived theme with Dentia-color override',
+      'clinic-name persistence across restart',
+      'name-only procedure configuration',
+      'per-effect procedure tooth previews',
+      'distinct crown, veneer, root-canal, and post/core materials',
+      'red-X extraction visual with retained tooth',
+      'procedure-list tooth previews',
+      'separate restore authorization and backup passwords',
+      'branding included in backup restoration',
       'encrypted SQLite persistence',
       'patient treatment with per-tooth procedure',
       'treatment progress and follow-up appointment',
@@ -1032,7 +1344,9 @@ try {
       'payment-to-patient and payment-to-treatment navigation',
       'single-tooth treatment selection',
       'act-derived treatment title',
+      'procedure-driven treatment-form tooth preview',
       'patient general dental plan',
+      'stacked root-canal, post/core, and crown graphics',
       'general-plan exact-treatment navigation',
       'assistant treatment entry with doctor assignment',
       'treatment advancement calendar slot picker',
@@ -1052,6 +1366,9 @@ try {
       'maximized startup and header clock',
       'verified encrypted backup',
       'signed-in chief password backup authorization',
+      'required local and optional cloud backup destinations',
+      'local backup survival when cloud is unavailable',
+      'verified duplicate backup in a cloud-synced folder',
       'restart and login',
       'labeled audit trail with actor names'
     ]

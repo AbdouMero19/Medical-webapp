@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { Trash2 } from 'lucide-react'
 import type {
+  OdontogramEffectState,
   PatientDetail,
   PublicUser,
   Procedure,
@@ -16,6 +17,7 @@ import { useToast } from '../../components/ui/Toast'
 import { errorMessage, unwrap } from '../../lib/api'
 import { dateInputValue, formatMoney } from '../../lib/format'
 import { DentalChart } from './DentalChart'
+import { ToothIcon } from './ToothIcon'
 
 type ToothPlan = TreatmentInput['teeth'][number]
 
@@ -90,6 +92,13 @@ export function TreatmentForm({
     [plannedPrice, scope, teeth]
   )
   const selectedCodes = useMemo(() => new Set(teeth.map((tooth) => tooth.toothCode)), [teeth])
+  const effectForTooth = (tooth: ToothPlan): OdontogramEffectState[] => {
+    const effect = procedures.find((procedure) => procedure.id === tooth.procedureId)?.odontogramEffect || 'none'
+    return effect === 'none' ? [] : [{ effect, status: 'planned' }]
+  }
+  const previewEffectsByCode = useMemo(() => new Map(
+    teeth.map((tooth) => [tooth.toothCode, effectForTooth(tooth)])
+  ), [procedures, teeth])
 
   const changeScope = (nextScope: TreatmentScope) => {
     setScope(nextScope)
@@ -226,7 +235,11 @@ export function TreatmentForm({
                   <button type="button" onClick={() => setTeeth([])} disabled={!teeth.length}>Désélectionner</button>
                 </div>
               </div>
-              <DentalChart selectedCodes={selectedCodes} onToggle={toggleTooth} />
+              <DentalChart
+                selectedCodes={selectedCodes}
+                effectsByCode={previewEffectsByCode}
+                onToggle={toggleTooth}
+              />
             </>
           )}
         </div>
@@ -255,6 +268,9 @@ export function TreatmentForm({
             <div className="treatment-tooth-plans">
               {teeth.map((tooth) => (
                 <div className="treatment-tooth-plan" key={tooth.toothCode}>
+                  <span className="treatment-tooth-plan__preview">
+                    <ToothIcon code={tooth.toothCode} effects={effectForTooth(tooth)} />
+                  </span>
                   <strong>Dent {tooth.toothCode}</strong>
                   <Select value={tooth.procedureId || ''} onChange={(event) => chooseProcedure(tooth.toothCode, event.target.value)} required>
                     <option value="">Sélectionner un acte…</option>

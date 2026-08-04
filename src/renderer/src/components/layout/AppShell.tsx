@@ -11,8 +11,7 @@ import {
   WalletCards
 } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
-import { FIXED_CLINIC_NAME } from '../../../../shared/branding'
-import type { SessionUser } from '../../../../shared/types'
+import type { ClinicSettings, SessionUser } from '../../../../shared/types'
 import { ClinicBrand } from '../branding/ClinicBrand'
 import { roleLabel } from '../../lib/roles'
 
@@ -23,6 +22,7 @@ interface AppShellProps {
   onNavigate: (page: PageId) => void
   onLock: () => void
   user: SessionUser
+  clinic: ClinicSettings
   children: ReactNode
 }
 
@@ -46,6 +46,7 @@ export function AppShell({
   onNavigate,
   onLock,
   user,
+  clinic,
   children
 }: AppShellProps) {
   const [now, setNow] = useState(() => new Date())
@@ -70,7 +71,7 @@ export function AppShell({
   return (
     <div className="app-shell">
       <aside className="sidebar">
-        <ClinicBrand className="clinic-brand--sidebar" />
+        <ClinicBrand clinic={clinic} className="clinic-brand--sidebar" showName={false} />
 
         <nav className="sidebar__nav">
           <span className="sidebar__label">Espace de travail</span>
@@ -118,8 +119,8 @@ export function AppShell({
       <main className="workspace">
         <header className="topbar">
           <div>
-            <span className="topbar__eyebrow">Centre dentaire</span>
-            <div className="clinic-switcher clinic-switcher--fixed">{FIXED_CLINIC_NAME}</div>
+            <span className="topbar__eyebrow">Cabinet actuel</span>
+            <div className="clinic-switcher clinic-switcher--fixed">{clinic.clinicName}</div>
           </div>
           <div className="topbar__meta">
             <div className="topbar__datetime">

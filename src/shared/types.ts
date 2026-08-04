@@ -8,19 +8,49 @@ export type AppointmentStatus =
 export type TreatmentScope = 'all' | 'selected'
 export type TreatmentStatus = 'planned' | 'in_progress' | 'paused' | 'monitoring' | 'completed' | 'cancelled'
 export type TreatmentToothStatus = 'planned' | 'in_progress' | 'completed'
+export type OdontogramEffect =
+  | 'none'
+  | 'root_canal'
+  | 'extraction'
+  | 'implant'
+  | 'crown'
+  | 'post_core'
+  | 'veneer'
+  | 'sealant'
+
+export interface OdontogramEffectState {
+  effect: OdontogramEffect
+  status: TreatmentToothStatus
+}
 
 export interface SessionUser {
   id: string
-  username: string
   displayName: string
   role: Role
 }
 
 export interface PublicUser {
   id: string
-  username: string
   displayName: string
   role: Role
+}
+
+export interface BrandTheme {
+  brand: string
+  brandDark: string
+  brandSoft: string
+  accent: string
+  sidebar: string
+  sidebarDeep: string
+  background: string
+  surfaceMuted: string
+  ink: string
+  muted: string
+  muted2: string
+  line: string
+  lineStrong: string
+  tint: string
+  accentSoft: string
 }
 
 export interface ClinicSettings {
@@ -30,11 +60,16 @@ export interface ClinicSettings {
   address: string
   currency: string
   locale: string
+  logoDataUrl: string | null
+  useLogoColors: boolean
+  brandTheme: BrandTheme | null
   backupFolder: string | null
+  cloudBackupFolder: string | null
   backupConfigured: boolean
 }
 
 export interface BootstrapState {
+  needsDeveloperAccess: boolean
   needsSetup: boolean
   session: SessionUser | null
   clinic: ClinicSettings | null
@@ -186,6 +221,7 @@ export interface TreatmentTooth {
   toothCode: string
   procedureId: string | null
   procedureName: string
+  odontogramEffect: OdontogramEffect
   plannedPriceMinor: number
   status: TreatmentToothStatus
   notes: string
@@ -242,9 +278,9 @@ export interface Treatment {
 
 export interface Procedure {
   id: string
-  code: string
   name: string
   defaultPriceMinor: number
+  odontogramEffect: OdontogramEffect
   archivedAt: string | null
 }
 
@@ -279,7 +315,6 @@ export interface AuditEvent {
 
 export interface UserAccount {
   id: string
-  username: string
   displayName: string
   role: Role
   isActive: boolean
@@ -296,6 +331,9 @@ export interface BackupRecord {
   verifiedAt: string | null
   createdAt: string
   errorMessage: string | null
+  cloudCopyStatus?: 'not_configured' | 'success' | 'failed'
+  cloudFilePath?: string | null
+  cloudErrorMessage?: string | null
 }
 
 export type ApiResult<T = void> =
@@ -303,11 +341,14 @@ export type ApiResult<T = void> =
   | { ok: false; error: string; code?: string }
 
 export interface SetupInput {
+  clinicName: string
   doctorName: string
-  username: string
   password: string
   phone?: string
   address?: string
+  logoDataUrl?: string | null
+  useLogoColors?: boolean
+  brandTheme?: BrandTheme | null
 }
 
 export interface PatientInput {
@@ -415,8 +456,9 @@ export interface TreatmentProgressInput {
 
 export interface ClinicApi {
   bootstrap: () => Promise<ApiResult<BootstrapState>>
+  activateDeveloperAccess: (code: string) => Promise<ApiResult>
   setup: (input: SetupInput) => Promise<ApiResult<SessionUser>>
-  login: (input: { username: string; password: string }) => Promise<ApiResult<SessionUser>>
+  login: (input: { userId: string; password: string }) => Promise<ApiResult<SessionUser>>
   logout: () => Promise<ApiResult>
   lock: () => Promise<ApiResult>
   dashboard: () => Promise<ApiResult<DashboardData>>
@@ -454,9 +496,9 @@ export interface ClinicApi {
   listProcedures: (includeArchived?: boolean) => Promise<ApiResult<Procedure[]>>
   saveProcedure: (input: {
     id?: string
-    code: string
     name: string
     defaultPriceMinor: number
+    odontogramEffect: OdontogramEffect
   }) => Promise<ApiResult<{ id: string }>>
   archiveProcedure: (input: { id: string; restore?: boolean }) => Promise<ApiResult>
   getSettings: () => Promise<ApiResult<ClinicSettings>>
@@ -465,7 +507,6 @@ export interface ClinicApi {
   listDoctors: () => Promise<ApiResult<PublicUser[]>>
   listPublicUsers: () => Promise<ApiResult<PublicUser[]>>
   createUser: (input: {
-    username: string
     displayName: string
     password: string
     role: Role
@@ -474,9 +515,18 @@ export interface ClinicApi {
   changeUserPassword: (input: { id: string; newPassword: string }) => Promise<ApiResult>
   listAudit: (input?: { query?: string; limit?: number }) => Promise<ApiResult<AuditEvent[]>>
   chooseBackupFolder: () => Promise<ApiResult<string | null>>
-  configureBackup: (input: { folder: string; password: string }) => Promise<ApiResult>
+  chooseBackupFile: () => Promise<ApiResult<string | null>>
+  configureBackup: (input: {
+    localFolder: string
+    cloudFolder?: string | null
+    password: string
+  }) => Promise<ApiResult<BackupRecord>>
   createBackup: () => Promise<ApiResult<BackupRecord>>
   exportBackup: (password: string) => Promise<ApiResult<BackupRecord | null>>
-  restoreBackup: (input: { password: string }) => Promise<ApiResult<{ restored: boolean }>>
+  restoreBackup: (input: {
+    filePath: string
+    backupPassword: string
+    authorizationPassword?: string
+  }) => Promise<ApiResult<{ restored: boolean }>>
   listBackups: () => Promise<ApiResult<BackupRecord[]>>
 }

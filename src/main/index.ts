@@ -4,7 +4,7 @@ import type { SessionUser } from '../shared/types'
 import { ClinicDatabase } from './services/database'
 import { BackupService } from './services/backup'
 import { registerIpcHandlers } from './ipc/handlers'
-import { PRODUCT_NAME } from '../shared/branding'
+import { DEFAULT_PRODUCT_NAME } from '../shared/branding'
 
 let mainWindow: BrowserWindow | null = null
 let database: ClinicDatabase
@@ -20,7 +20,7 @@ function createWindow(): BrowserWindow {
     minHeight: 650,
     show: false,
     backgroundColor: '#f2f6fb',
-    title: PRODUCT_NAME,
+    title: DEFAULT_PRODUCT_NAME,
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.js'),
@@ -66,7 +66,7 @@ function scheduleAutomaticBackup(): void {
 }
 
 app.whenReady().then(async () => {
-  app.setAppUserModelId('dz.meridja.dentalcenter')
+  app.setAppUserModelId('dz.dentia.cabinet')
 
   const userData = process.env.DENTIA_DATA_DIR || app.getPath('userData')
   database = new ClinicDatabase(userData)

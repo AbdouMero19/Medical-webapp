@@ -13,7 +13,7 @@ vi.mock('electron', () => ({
 
 import type { SessionUser } from '../../src/shared/types'
 import { ClinicDatabase } from '../../src/main/services/database'
-import { FIXED_CLINIC_NAME } from '../../src/shared/branding'
+import { DEFAULT_BRAND_THEME } from '../../src/shared/branding'
 import { EncryptedSqlite } from '../../src/main/services/encryptedSqlite'
 import { hashPassword } from '../../src/main/services/security'
 
@@ -29,35 +29,40 @@ describe('doctor ownership and role visibility', () => {
     directory = fs.mkdtempSync(path.join(os.tmpdir(), 'dentia-role-test-'))
     database = new ClinicDatabase(directory)
     await database.open()
+    expect(database.hasDeveloperAccess()).toBe(false)
+    expect(() => database.setup({
+      clinicName: 'Cabinet bloqué',
+      doctorName: 'Chef bloqué',
+      password: '1234'
+    })).toThrow(/code d’accès développeur/i)
+    database.grantDeveloperAccess()
+    expect(database.hasDeveloperAccess()).toBe(true)
     chief = database.setup({
+      clinicName: 'Cabinet test',
       doctorName: 'Chef Test',
-      username: 'chef',
       password: '1234'
     })
-    expect(database.getSettings().clinicName).toBe(FIXED_CLINIC_NAME)
+    expect(database.getSettings().clinicName).toBe('Cabinet test')
 
     const doctorAId = database.createUser({
-      username: 'docteur-a',
       displayName: 'Docteur A',
       password: '1234',
       role: 'doctor'
     }, chief.id)
     const doctorBId = database.createUser({
-      username: 'docteur-b',
       displayName: 'Docteur B',
       password: '1234',
       role: 'doctor'
     }, chief.id)
     const assistantId = database.createUser({
-      username: 'assistant',
       displayName: 'Assistante Test',
       password: '1234',
       role: 'assistant'
     }, chief.id)
 
-    doctorA = { id: doctorAId, username: 'docteur-a', displayName: 'Docteur A', role: 'doctor' }
-    doctorB = { id: doctorBId, username: 'docteur-b', displayName: 'Docteur B', role: 'doctor' }
-    assistant = { id: assistantId, username: 'assistant', displayName: 'Assistante Test', role: 'assistant' }
+    doctorA = { id: doctorAId, displayName: 'Docteur A', role: 'doctor' }
+    doctorB = { id: doctorBId, displayName: 'Docteur B', role: 'doctor' }
+    assistant = { id: assistantId, displayName: 'Assistante Test', role: 'assistant' }
   })
 
   afterEach(() => {
@@ -65,9 +70,115 @@ describe('doctor ownership and role visibility', () => {
     fs.rmSync(directory, { recursive: true, force: true })
   })
 
-  it('keeps the Meridja clinic identity fixed', () => {
-    database.updateSettings({ clinicName: 'Another clinic' }, chief.id)
-    expect(database.getSettings().clinicName).toBe(FIXED_CLINIC_NAME)
+  it('stores configurable clinic branding inside the encrypted database', async () => {
+    const logoDataUrl = 'data:image/png;base64,AA=='
+    database.updateSettings({
+      clinicName: 'Cabinet personnalisé',
+      logoDataUrl,
+      useLogoColors: true,
+      brandTheme: { ...DEFAULT_BRAND_THEME, brand: '#335577' }
+    }, chief.id)
+    expect(database.getSettings()).toMatchObject({
+      clinicName: 'Cabinet personnalisé',
+      logoDataUrl,
+      useLogoColors: true,
+      brandTheme: { brand: '#335577' }
+    })
+    database.updateSettings({ clinicName: 'Meridja Dental Center' }, chief.id)
+    const localBackupFolder = path.join(directory, 'backups-local')
+    const cloudBackupFolder = path.join(directory, 'backups-cloud')
+    database.configureBackup(localBackupFolder, cloudBackupFolder, 'protected-secret', chief.id)
+    await database.reopen()
+    expect(database.getSettings()).toMatchObject({
+      clinicName: 'Meridja Dental Center',
+      backupFolder: localBackupFolder,
+      cloudBackupFolder
+    })
+  })
+
+  it('uses unique staff names without exposing usernames', () => {
+    expect(database.listUsers()[0]).not.toHaveProperty('username')
+    expect(database.listPublicUsers()[0]).not.toHaveProperty('username')
+    expect(() => database.createUser({
+      displayName: 'docteur a',
+      password: '1234',
+      role: 'doctor'
+    }, chief.id)).toThrow(/utilise déjà ce nom/i)
+  })
+
+  it('clears operational data while retaining clinic configuration and the primary chief', () => {
+    database.updateSettings({ clinicName: 'Cabinet à conserver' }, chief.id)
+    database.createPatient({
+      firstName: 'Patient',
+      lastName: 'À supprimer',
+      phone: '0550'
+    }, chief)
+
+    const result = database.resetOperationalDataKeepingPrimaryChief()
+
+    expect(result).toMatchObject({ chiefId: chief.id, chiefName: chief.displayName, removedUsers: 3 })
+    expect(database.getSettings().clinicName).toBe('Cabinet à conserver')
+    expect(database.listUsers()).toEqual([expect.objectContaining({
+      id: chief.id,
+      displayName: chief.displayName,
+      role: 'chief_doctor',
+      isActive: true,
+      lastLoginAt: null
+    })])
+    expect(database.listPatients('', false, chief)).toEqual([])
+    expect(database.listAudit()).toEqual([])
+    expect(database.listBackups()).toEqual([])
+    expect(database.authenticate(chief.id, '1234')).toMatchObject({ id: chief.id })
+  })
+
+  it('stores configurable odontogram effects and snapshots them on tooth treatments', () => {
+    expect(database.listProcedures().find((procedure) => procedure.name === 'Traitement canalaire')?.odontogramEffect)
+      .toBe('root_canal')
+    const implantProcedureId = database.saveProcedure({
+      name: 'Implant',
+      defaultPriceMinor: 3000000,
+      odontogramEffect: 'implant'
+    }, chief.id)
+    const patientId = database.createPatient({
+      firstName: 'Patient',
+      lastName: 'Implant',
+      phone: ''
+    }, chief)
+    const treatmentId = database.saveTreatment({
+      patientId,
+      diagnosis: '',
+      scope: 'selected',
+      startedAt: '2026-08-04',
+      teeth: [{
+        toothCode: '11',
+        procedureId: implantProcedureId,
+        procedureName: 'Implant',
+        plannedPriceMinor: 3000000
+      }]
+    }, chief)
+    database.saveProcedure({
+      id: implantProcedureId,
+      name: 'Implant renommé',
+      defaultPriceMinor: 3200000,
+      odontogramEffect: 'crown'
+    }, chief.id)
+    database.saveTreatment({
+      id: treatmentId,
+      patientId,
+      diagnosis: '',
+      description: 'Note modifiée après la configuration de l’acte',
+      scope: 'selected',
+      startedAt: '2026-08-04',
+      teeth: [{
+        toothCode: '11',
+        procedureId: implantProcedureId,
+        procedureName: 'Implant renommé',
+        plannedPriceMinor: 3200000
+      }]
+    }, chief)
+
+    expect(database.getPatient(patientId, chief).treatments[0].teeth[0].odontogramEffect)
+      .toBe('implant')
   })
 
   it('replaces an account password without retaining or exposing the previous password', () => {
@@ -75,8 +186,8 @@ describe('doctor ownership and role visibility', () => {
     database.changeUserPassword(doctorA.id, '5678', chief.id)
     expect(database.verifyUserPassword(doctorA.id, '1234')).toBe(false)
     expect(database.verifyUserPassword(doctorA.id, '5678')).toBe(true)
-    expect(database.authenticate('docteur-a', '1234')).toBeNull()
-    expect(database.authenticate('docteur-a', '5678')).toMatchObject({ id: doctorA.id })
+    expect(database.authenticate(doctorA.id, '1234')).toBeNull()
+    expect(database.authenticate(doctorA.id, '5678')).toMatchObject({ id: doctorA.id })
   })
 
   it('assigns activity to doctors and scopes regular doctors to their own records', () => {
@@ -255,7 +366,6 @@ describe('doctor ownership and role visibility', () => {
 
   it('supports multiple chief doctors and creates provisional patient records from appointments', () => {
     const secondChiefId = database.createUser({
-      username: 'chef-deux',
       displayName: 'Chef Deux',
       password: '1234',
       role: 'chief_doctor'
@@ -786,7 +896,7 @@ describe('role ownership migration', () => {
     const upgraded = new ClinicDatabase(directory)
     try {
       await upgraded.open()
-      const chief = upgraded.authenticate('legacy', '1234')
+      const chief = upgraded.authenticate('legacy-doctor', '1234')
       expect(chief?.role).toBe('chief_doctor')
       expect(upgraded.listAppointments(
         '2026-08-20T00:00',
