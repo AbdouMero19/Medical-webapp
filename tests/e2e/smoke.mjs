@@ -796,7 +796,7 @@ try {
   const compactHelpSize = Number.parseFloat(await page.locator('.patient-mode__options small').first().evaluate(
     (element) => window.getComputedStyle(element).fontSize
   ))
-  if (compactHelpSize < 9) throw new Error(`Compact helper text is still too small: ${compactHelpSize}px`)
+  if (compactHelpSize < 11) throw new Error(`Compact helper text is still too small: ${compactHelpSize}px`)
   await page.getByRole('button', { name: /Patient sans dossier/ }).click()
   for (const [label, placeholder] of [
     ['Prénom', 'Ex. Amine'],
