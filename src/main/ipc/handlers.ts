@@ -21,6 +21,7 @@ const appointmentDateTime = requiredText.refine(
 const password = z.string().min(4, 'Le mot de passe doit contenir au moins 4 caractères.')
 const hexColor = z.string().regex(/^#[0-9a-f]{6}$/i, 'Couleur de thème invalide.')
 const brandThemeSchema = z.object({
+  colorContrast: z.number().min(75).max(125).optional(),
   brand: hexColor,
   brandDark: hexColor,
   brandSoft: hexColor,
@@ -66,7 +67,13 @@ const odontogramEffectSchema = z.enum([
   'crown',
   'post_core',
   'veneer',
-  'sealant'
+  'sealant',
+  'composite_filling',
+  'amalgam_filling',
+  'inlay_onlay',
+  'orthodontic',
+  'bridge',
+  'temporary_crown'
 ])
 const developerAccessHash = Buffer.from(
   '4a8c6d77857b73bc88149148ea509d50c6108cc3d3fee24e96e8fbe74b638b07',
@@ -134,6 +141,12 @@ const treatmentSchema = z.object({
   plannedPriceMinor: z.number().int().min(0).default(0),
   startedAt: requiredText,
   status: treatmentStatusSchema.optional(),
+  nextAppointment: z.object({
+    startAt: appointmentDateTime,
+    durationMinutes: z.number().int().min(10).max(480),
+    reason: requiredText,
+    notes: z.string().default('')
+  }).optional(),
   teeth: z.array(z.object({
     toothCode: requiredText,
     procedureId: z.string().uuid().nullable().optional(),
@@ -410,6 +423,12 @@ export function registerIpcHandlers(context: HandlerContext): void {
     return { id }
   })
 
+  register('treatments:delete', (raw: unknown) => {
+    const session = requireUser()
+    database.deleteTreatment(z.string().uuid().parse(raw), session)
+    changed()
+  })
+
   register('treatments:add-progress', (raw: unknown) => {
     const session = requireUser()
     const id = database.addTreatmentProgress(treatmentProgressSchema.parse(raw), session)
@@ -520,6 +539,7 @@ export function registerIpcHandlers(context: HandlerContext): void {
     const session = requireChiefDoctor()
     const input = z.object({
       displayName: requiredText,
+      phone: z.string().max(50).optional(),
       password,
       role: roleSchema
     }).parse(raw)
@@ -529,6 +549,18 @@ export function registerIpcHandlers(context: HandlerContext): void {
     )
     changed()
     return { id }
+  })
+
+  register('users:update-own-profile', (raw: unknown) => {
+    const session = requireUser()
+    const input = z.object({
+      displayName: requiredText,
+      phone: z.string().max(50).default('')
+    }).parse(raw)
+    const updated = database.updateOwnProfile(session.id, input)
+    setSession(updated)
+    changed()
+    return updated
   })
 
   register('users:toggle', (raw: unknown) => {

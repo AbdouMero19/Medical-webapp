@@ -1,13 +1,18 @@
 import { format, parseISO } from 'date-fns'
-import { fr } from 'date-fns/locale'
+import { enUS, fr } from 'date-fns/locale'
 import type {
   AppointmentStatus,
   TreatmentStatus,
   TreatmentToothStatus
 } from '../../../shared/types'
+import { storedLanguage } from '../i18n/LanguageProvider'
+
+export function getDateLocale() {
+  return storedLanguage() === 'en' ? enUS : fr
+}
 
 export function formatMoney(amountMinor: number): string {
-  return new Intl.NumberFormat('fr-DZ', {
+  return new Intl.NumberFormat(storedLanguage() === 'en' ? 'en-DZ' : 'fr-DZ', {
     style: 'currency',
     currency: 'DZD',
     maximumFractionDigits: amountMinor % 100 ? 2 : 0
@@ -17,7 +22,7 @@ export function formatMoney(amountMinor: number): string {
 export function formatDate(value: string | null | undefined): string {
   if (!value) return '—'
   try {
-    return format(parseISO(value), 'dd MMM yyyy', { locale: fr })
+    return format(parseISO(value), 'dd MMM yyyy', { locale: getDateLocale() })
   } catch {
     return value
   }
@@ -26,7 +31,7 @@ export function formatDate(value: string | null | undefined): string {
 export function formatDateTime(value: string | null | undefined): string {
   if (!value) return '—'
   try {
-    return format(parseISO(value), 'dd MMM yyyy · HH:mm', { locale: fr })
+    return format(parseISO(value), 'dd MMM yyyy · HH:mm', { locale: getDateLocale() })
   } catch {
     return value
   }
@@ -87,6 +92,7 @@ export const auditLabels: Record<string, string> = {
   'appointment.status': 'Statut du rendez-vous',
   'treatment.create': 'Traitement créé',
   'treatment.update': 'Traitement modifié',
+  'treatment.delete': 'Traitement supprimé',
   'treatment.progress': 'Avancement ajouté',
   'treatment.complete': 'Traitement terminé',
   'payment.create': 'Paiement encaissé',

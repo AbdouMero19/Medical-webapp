@@ -133,10 +133,7 @@ export function ProcedureSettings() {
               />
             </Field>
           </div>
-          <Field
-            label="Effet sur le plan dentaire"
-            hint={odontogramEffectOptions.find((option) => option.value === odontogramEffect)?.description}
-          >
+          <Field label="Effet sur le plan dentaire">
             <div
               className="odontogram-effect-options"
               role="radiogroup"
@@ -147,6 +144,8 @@ export function ProcedureSettings() {
                   type="button"
                   role="radio"
                   aria-checked={odontogramEffect === option.value}
+                  aria-label={option.label}
+                  title={option.label}
                   className={`odontogram-effect-option ${odontogramEffect === option.value ? 'is-selected' : ''}`}
                   key={option.value}
                   onClick={() => setOdontogramEffect(option.value)}
@@ -157,10 +156,7 @@ export function ProcedureSettings() {
                       effects={option.value === 'none' ? [] : [{ effect: option.value, status: 'completed' }]}
                     />
                   </span>
-                  <span>
-                    <strong>{option.label}</strong>
-                    <small>{option.description}</small>
-                  </span>
+                  <span className="odontogram-effect-option__label">{option.label}</span>
                 </button>
               ))}
             </div>

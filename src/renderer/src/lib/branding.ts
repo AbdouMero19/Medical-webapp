@@ -63,6 +63,7 @@ export function createBrandTheme(primaryColor: string, accentColor: string): Bra
   const brand = normalizePrimary(primaryColor)
   const accent = normalizePrimary(accentColor)
   return {
+    colorContrast: 100,
     brand,
     brandDark: mix(brand, '#06111f', 0.42),
     brandSoft: mix(brand, '#ffffff', 0.87),
@@ -78,6 +79,23 @@ export function createBrandTheme(primaryColor: string, accentColor: string): Bra
     lineStrong: mix(brand, '#ffffff', 0.82),
     tint: mix(brand, '#ffffff', 0.82),
     accentSoft: mix(accent, '#ffffff', 0.88)
+  }
+}
+
+export function resolveBrandTheme(theme: BrandTheme): BrandTheme {
+  const colorContrast = Math.round(clamp(theme.colorContrast ?? 100, 75, 125))
+  if (colorContrast === 100) return { ...theme, colorContrast }
+
+  const isStronger = colorContrast > 100
+  const distance = Math.abs(colorContrast - 100)
+  const target = isStronger ? '#06111f' : '#ffffff'
+  const amount = isStronger ? distance / 100 : distance / 140
+  return {
+    ...createBrandTheme(
+      mix(theme.brand, target, amount),
+      mix(theme.accent, target, amount)
+    ),
+    colorContrast
   }
 }
 
@@ -148,22 +166,23 @@ export function activeBrandTheme(settings: ClinicSettings | null | undefined): B
 }
 
 export function brandThemeStyle(theme: BrandTheme): CSSProperties {
+  const resolved = resolveBrandTheme(theme)
   return {
-    '--bg': theme.background,
-    '--surface-muted': theme.surfaceMuted,
-    '--ink': theme.ink,
-    '--muted': theme.muted,
-    '--muted-2': theme.muted2,
-    '--line': theme.line,
-    '--line-strong': theme.lineStrong,
-    '--brand': theme.brand,
-    '--brand-dark': theme.brandDark,
-    '--brand-soft': theme.brandSoft,
-    '--mint': theme.tint,
-    '--blue': theme.accent,
-    '--blue-soft': theme.accentSoft,
-    '--sidebar': theme.sidebar,
-    '--sidebar-deep': theme.sidebarDeep
+    '--bg': resolved.background,
+    '--surface-muted': resolved.surfaceMuted,
+    '--ink': resolved.ink,
+    '--muted': resolved.muted,
+    '--muted-2': resolved.muted2,
+    '--line': resolved.line,
+    '--line-strong': resolved.lineStrong,
+    '--brand': resolved.brand,
+    '--brand-dark': resolved.brandDark,
+    '--brand-soft': resolved.brandSoft,
+    '--mint': resolved.tint,
+    '--blue': resolved.accent,
+    '--blue-soft': resolved.accentSoft,
+    '--sidebar': resolved.sidebar,
+    '--sidebar-deep': resolved.sidebarDeep
   } as CSSProperties
 }
 

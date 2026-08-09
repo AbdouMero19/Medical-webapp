@@ -1141,6 +1141,15 @@ select option {
   font-size: var(--font-size-min);
 }
 
+.user-card__identity small {
+  overflow: hidden;
+  margin-top: 2px;
+  color: rgba(255, 255, 255, 0.62);
+  font-size: var(--font-size-min);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .workspace {
   display: flex;
   flex-direction: column;
@@ -1203,6 +1212,36 @@ select option {
   display: flex;
   align-items: center;
   gap: 12px;
+}
+
+.language-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  background: var(--surface-muted);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+
+.language-switch button {
+  min-width: 34px;
+  height: 27px;
+  padding: 0 7px;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--font-size-min);
+  font-weight: 800;
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.language-switch button.is-active {
+  color: white;
+  background: var(--brand);
+  box-shadow: var(--shadow-sm);
 }
 
 .topbar__datetime {
@@ -3874,6 +3913,11 @@ select option {
 .general-plan__global-card small,
 .general-plan__treatment-card small { margin-top: 3px; color: var(--muted); font-size: var(--font-size-min); }
 .general-plan__global-card > div:last-child { align-items: flex-end; }
+.general-plan__finance { align-items: flex-end; }
+.general-plan__global-card small.is-due,
+.general-plan__treatment-card small.is-due { color: var(--danger); font-weight: 800; }
+.general-plan__global-card small.is-paid,
+.general-plan__treatment-card small.is-paid { color: var(--brand); font-weight: 800; }
 .general-plan__global-card em,
 .general-plan__treatment-card em { padding: 3px 5px; color: var(--brand-dark); font-size: var(--font-size-min); font-weight: 800; font-style: normal; background: var(--brand-soft); border-radius: 999px; white-space: nowrap; }
 .general-plan__tooth-code { display: grid !important; place-items: center; width: 30px; height: 30px; color: white; font-size: var(--font-size-min); font-weight: 800; background: var(--brand); border-radius: 9px; }
@@ -4045,6 +4089,19 @@ select option {
 .treatment-progress-entry p { margin-top: 4px; font-size: var(--font-size-min); line-height: 1.45; }
 .treatment-progress-entry small { display: block; margin-top: 5px; color: var(--muted); font-size: var(--font-size-min); }
 .treatment-card__actions { display: flex; justify-content: flex-end; gap: 7px; margin-top: 13px; }
+.treatment-delete-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  padding: 13px;
+  color: var(--danger);
+  background: var(--danger-soft);
+  border: 1px solid color-mix(in srgb, var(--danger) 24%, transparent);
+  border-radius: 10px;
+}
+.treatment-delete-warning svg { flex: 0 0 auto; margin-top: 1px; }
+.treatment-delete-warning strong { display: block; font-size: 13px; }
+.treatment-delete-warning p { margin-top: 5px; color: var(--ink); font-size: var(--font-size-min); line-height: 1.5; }
 
 .payment-mode { padding: 0; border: 0; }
 .payment-mode legend { margin-bottom: 7px; color: var(--muted); font-size: var(--font-size-min); font-weight: 700; }
@@ -4742,7 +4799,7 @@ select option {
 .branding-preview {
   display: grid;
   grid-template-columns: 185px minmax(0, 1fr);
-  min-height: 170px;
+  min-height: 326px;
   overflow: hidden;
   background: white;
   border: 1px solid var(--line);
@@ -4781,21 +4838,52 @@ select option {
 .branding-preview__active i { width: 7px; height: 7px; background: color-mix(in srgb, var(--brand) 38%, white); border-radius: 50%; }
 
 .branding-preview__content {
-  display: flex;
-  align-items: flex-start;
-  justify-content: center;
-  flex-direction: column;
-  gap: 8px;
+  display: grid;
+  align-content: start;
+  gap: 13px;
   padding: 22px;
   color: var(--ink);
   background: var(--background, var(--bg));
 }
 
+.branding-preview__header { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+.branding-preview__header > span { display: grid; gap: 3px; }
 .branding-preview__content small { color: var(--muted); font-size: var(--font-size-min); }
-.branding-preview__content strong { font-size: 17px; }
+.branding-preview__header strong { font-size: 17px; }
 .branding-preview__content button { padding: 8px 11px; color: white; font-size: var(--font-size-min); font-weight: 700; background: var(--brand); border: 0; border-radius: 8px; }
+.branding-preview__fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.branding-preview__fields label { display: grid; align-content: start; gap: 4px; min-width: 0; color: var(--ink); font-size: var(--font-size-min); font-weight: 700; }
+.branding-preview__fields input,
+.branding-preview__fields select,
+.branding-preview__fields textarea { width: 100%; min-width: 0; min-height: 34px; padding: 7px 9px; color: var(--ink); font: inherit; font-weight: 500; background: white; border: 1px solid var(--line-strong); border-radius: 7px; outline: none; }
+.branding-preview__fields input:focus,
+.branding-preview__fields select:focus,
+.branding-preview__fields textarea:focus { border-color: var(--brand); box-shadow: 0 0 0 2px var(--brand-soft); }
+.branding-preview__fields textarea { min-height: 54px; resize: none; }
+.branding-preview__fields input:disabled { color: var(--muted-2); background: var(--surface-muted); }
+.branding-preview__fields label > small { line-height: 1.3; }
 .branding-preview__swatches { display: flex; gap: 6px; margin-top: 3px; }
 .branding-preview__swatches i { width: 21px; height: 21px; border: 2px solid white; border-radius: 6px; box-shadow: 0 0 0 1px var(--line); }
+
+.branding-contrast {
+  display: grid;
+  gap: 9px;
+  padding: 13px 14px;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+}
+
+.branding-contrast.is-disabled { opacity: 0.58; }
+.branding-contrast__heading { display: flex; align-items: center; justify-content: space-between; gap: 18px; }
+.branding-contrast__heading > span { display: grid; gap: 3px; }
+.branding-contrast__heading strong { color: var(--ink); font-size: var(--font-size-min); }
+.branding-contrast__heading small { color: var(--muted); font-size: var(--font-size-min); font-weight: 500; }
+.branding-contrast__heading output { min-width: 52px; padding: 5px 8px; color: var(--brand); font-size: var(--font-size-min); font-weight: 750; text-align: center; background: var(--brand-soft); border-radius: 7px; }
+.branding-contrast > input[type='range'] { width: 100%; accent-color: var(--brand); cursor: pointer; }
+.branding-contrast > input[type='range']:disabled { cursor: default; }
+.branding-contrast__scale { display: flex; justify-content: space-between; }
+.branding-contrast__scale small { color: var(--muted-2); font-size: var(--font-size-min); }
 
 .branding-color-choice {
   display: grid;
@@ -4892,7 +4980,7 @@ select option {
 
 .odontogram-effect-options {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(72px, 1fr));
   gap: 9px;
   margin-top: 2px;
 }
@@ -4915,13 +5003,14 @@ select option {
 
 .odontogram-effect-option {
   display: grid;
-  grid-template-columns: 54px minmax(0, 1fr);
-  align-items: center;
-  gap: 11px;
-  min-height: 88px;
-  padding: 9px 11px;
+  place-items: center;
+  grid-template-rows: 74px auto;
+  align-content: start;
+  gap: 7px;
+  min-height: 118px;
+  padding: 8px;
   color: var(--ink);
-  text-align: left;
+  text-align: center;
   background: var(--surface);
   border: 1px solid var(--line-strong);
   border-radius: 12px;
@@ -4943,8 +5032,8 @@ select option {
 .odontogram-effect-option__tooth {
   display: grid;
   place-items: center;
-  width: 50px;
-  height: 68px;
+  width: 58px;
+  height: 74px;
   background: color-mix(in srgb, var(--surface) 82%, transparent);
   border: 1px solid var(--line);
   border-radius: 9px;
@@ -4952,22 +5041,15 @@ select option {
 }
 
 .odontogram-effect-option__tooth .tooth-icon {
-  width: 38px;
-  height: 64px;
+  width: 43px;
+  height: 69px;
 }
 
-.odontogram-effect-option > span:last-child {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-}
-
-.odontogram-effect-option strong { font-size: 13px; }
-.odontogram-effect-option small {
-  color: var(--muted);
+.odontogram-effect-option .odontogram-effect-option__label {
+  color: var(--ink);
   font-size: var(--font-size-min);
-  line-height: 1.35;
+  font-weight: 650;
+  line-height: 1.25;
 }
 
 .settings-user-icon {
@@ -5263,6 +5345,20 @@ select option {
 
 .payment-history-link:hover { color: var(--brand); text-decoration: underline; }
 .payment-history-link:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; border-radius: 3px; }
+.payment-history-patient-id {
+  width: fit-content;
+  margin-top: 3px;
+  padding: 0;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--font-size-min);
+  text-align: left;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+.payment-history-patient-id:hover { color: var(--brand); text-decoration: underline; }
+.payment-history-patient-id:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; border-radius: 3px; }
 .payment-history-treatments { gap: 5px !important; }
 .payment-history-treatments > span { display: flex; align-items: center; gap: 5px; min-width: 0; }
 .payment-history-treatments > span .payment-history-link { flex: 0 1 auto; }

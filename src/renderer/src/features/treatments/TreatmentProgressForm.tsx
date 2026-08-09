@@ -16,6 +16,7 @@ import {
   treatmentStatusLabels,
   treatmentToothStatusLabels
 } from '../../lib/format'
+import { treatmentDisplayLabel } from '../../lib/treatments'
 import { ToothIcon } from './ToothIcon'
 import { TreatmentAppointmentPicker } from './TreatmentAppointmentPicker'
 
@@ -55,7 +56,7 @@ export function TreatmentProgressForm({
     setNextDate('')
     setNextTime('09:00')
     setNextDuration(30)
-    setNextReason(`Suite · ${treatment.title}`)
+    setNextReason(`Suite · ${treatmentDisplayLabel(treatment)}`)
     setPickerOpen(false)
   }, [open, treatment])
 
@@ -93,7 +94,7 @@ export function TreatmentProgressForm({
           startAt: `${nextDate}T${nextTime}`,
           durationMinutes: nextDuration,
           reason: nextReason,
-          notes: `Planifié depuis le traitement ${treatment.title}`
+          notes: `Planifié depuis le traitement ${treatmentDisplayLabel(treatment)}`
         } : undefined
       }))
       notify(effectiveStatusAfter === 'completed'
@@ -116,7 +117,7 @@ export function TreatmentProgressForm({
       open={open && !pickerOpen}
       onClose={onClose}
       title="Nouvel avancement"
-      description={`${treatment.title} · Dr. ${treatment.doctorName}`}
+      description={`${treatmentDisplayLabel(treatment)} · Dr. ${treatment.doctorName}`}
       size="xl"
       footer={
         <>
@@ -153,8 +154,8 @@ export function TreatmentProgressForm({
           </Field>
           {effectiveStatusAfter === 'completed' && (
             <div className="completion-note"><Check size={16} /> {treatment.scope === 'all'
-              ? 'Le traitement global sera marqué terminé et son prix unique sera facturé.'
-              : 'La dent sera marquée terminée et l’acte non facturé sera ajouté au solde.'}</div>
+              ? 'Le traitement global sera marqué terminé. Sa facture reste disponible pour les paiements.'
+              : 'La dent et le traitement seront marqués terminés. La facture reste disponible pour les paiements.'}</div>
           )}
         </section>
 

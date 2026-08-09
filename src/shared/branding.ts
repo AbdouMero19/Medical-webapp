@@ -4,6 +4,7 @@ export const DEFAULT_PRODUCT_NAME = 'Dentia Cabinet'
 export const DEFAULT_CLINIC_NAME = 'Dentia Cabinet'
 
 export const DEFAULT_BRAND_THEME: BrandTheme = {
+  colorContrast: 100,
   brand: '#176b5b',
   brandDark: '#105348',
   brandSoft: '#e4f2ed',

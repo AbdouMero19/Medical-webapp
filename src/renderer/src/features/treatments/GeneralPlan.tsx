@@ -4,6 +4,7 @@ import type { PatientDetail, Treatment } from '../../../../shared/types'
 import { formatDate, formatMoney, treatmentStatusLabels } from '../../lib/format'
 import { DentalChart } from './DentalChart'
 import { odontogramEffectLabels } from './odontogramEffects'
+import { treatmentDisplayLabel, treatmentReferenceLabel } from '../../lib/treatments'
 
 type ToothTreatment = {
   treatment: Treatment
@@ -50,7 +51,7 @@ export function GeneralPlan({
     }
     return effects
   }, [toothTreatments])
-  const [focusedCode, setFocusedCode] = useState<string | null>(toothTreatments[0]?.toothCode || null)
+  const [focusedCode, setFocusedCode] = useState<string | null>(null)
   const visibleToothTreatments = focusedCode
     ? toothTreatments.filter((entry) => entry.toothCode === focusedCode)
     : toothTreatments
@@ -104,13 +105,21 @@ export function GeneralPlan({
               >
                 <span className="general-plan__tooth-code">{entry.toothCode}</span>
                 <span>
-                  <strong>{entry.procedureName}</strong>
+                  <strong>{treatmentReferenceLabel(entry.procedureName, entry.toothCode)}</strong>
                   <small>
                     Dr. {entry.treatment.doctorName} · {formatDate(entry.treatment.startedAt)}
                     {entry.odontogramEffect !== 'none' ? ` · ${odontogramEffectLabels[entry.odontogramEffect]}` : ''}
                   </small>
                 </span>
-                <em data-status={entry.treatment.status}>{treatmentStatusLabels[entry.treatment.status]}</em>
+                <span className="general-plan__finance">
+                  <em data-status={entry.treatment.status}>{treatmentStatusLabels[entry.treatment.status]}</em>
+                  <small>Facturé {formatMoney(entry.treatment.chargedMinor)}</small>
+                  <small className={entry.treatment.balanceMinor > 0 ? 'is-due' : 'is-paid'}>
+                    {entry.treatment.balanceMinor > 0
+                      ? `Reste ${formatMoney(entry.treatment.balanceMinor)}`
+                      : 'Payé intégralement'}
+                  </small>
+                </span>
               </button>
             )) : <p className="muted-copy">Aucun traitement enregistré sur une dent.</p>}
           </section>
@@ -131,12 +140,17 @@ function TreatmentHistoryCard({
     <button type="button" className="general-plan__global-card" onClick={onOpen}>
       <span><Globe2 size={15} /></span>
       <div>
-        <strong>{treatment.procedureName || treatment.title}</strong>
+        <strong>{treatmentDisplayLabel(treatment)}</strong>
         <small>Dr. {treatment.doctorName} · {formatDate(treatment.startedAt)}</small>
       </div>
       <div>
         <em data-status={treatment.status}>{treatmentStatusLabels[treatment.status]}</em>
-        <small>{formatMoney(treatment.plannedPriceMinor)}</small>
+        <small>Facturé {formatMoney(treatment.chargedMinor)}</small>
+        <small className={treatment.balanceMinor > 0 ? 'is-due' : 'is-paid'}>
+          {treatment.balanceMinor > 0
+            ? `Reste ${formatMoney(treatment.balanceMinor)}`
+            : 'Payé intégralement'}
+        </small>
       </div>
     </button>
   )

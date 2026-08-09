@@ -5,6 +5,7 @@ import {
   type CSSProperties,
   type PointerEvent as ReactPointerEvent
 } from 'react'
+import { RotateCcw } from 'lucide-react'
 import { Button } from '../ui/Button'
 import { Modal } from '../ui/Modal'
 
@@ -310,6 +311,20 @@ export function LogoCropModal({
     }
   }
 
+  const resetImage = () => {
+    const image = imageRef.current
+    if (!image) return
+    imageDragRef.current = null
+    resizeRef.current = null
+    setZoom(1)
+    setOffsetX(0)
+    setOffsetY(0)
+    setCrop(initialCrop(image))
+    setDragging(false)
+    setResizing(false)
+    setRemoveBackground(true)
+  }
+
   const confirm = () => {
     const image = imageRef.current
     if (!image) return
@@ -356,8 +371,11 @@ export function LogoCropModal({
       size="sm"
       footer={(
         <>
-          <Button variant="ghost" onClick={onCancel}>Annuler</Button>
-          <Button onClick={confirm} disabled={!ready}>Utiliser ce cadrage</Button>
+          <Button type="button" variant="ghost" onClick={onCancel}>Annuler</Button>
+          <Button type="button" variant="secondary" icon={<RotateCcw size={15} />} onClick={resetImage} disabled={!ready}>
+            Réinitialiser l’image
+          </Button>
+          <Button type="button" onClick={confirm} disabled={!ready}>Utiliser ce cadrage</Button>
         </>
       )}
     >

@@ -6,6 +6,7 @@ import { Modal } from '../../components/ui/Modal'
 import { useToast } from '../../components/ui/Toast'
 import { errorMessage, unwrap } from '../../lib/api'
 import { dateInputValue, formatDate, formatMoney } from '../../lib/format'
+import { treatmentDisplayLabel } from '../../lib/treatments'
 
 export function PaymentForm({
   open,
@@ -137,7 +138,7 @@ export function PaymentForm({
               <option value="">Sélectionner un traitement…</option>
               {sortedEligibleTreatments.map((treatment) => (
                 <option key={treatment.id} value={treatment.id}>
-                  {treatment.title} · dernière séance {treatment.lastProgressAt ? formatDate(treatment.lastProgressAt) : 'aucune'} · reste {formatMoney(treatment.balanceMinor)}
+                  {treatmentDisplayLabel(treatment)} · dernière séance {treatment.lastProgressAt ? formatDate(treatment.lastProgressAt) : 'aucune'} · reste {formatMoney(treatment.balanceMinor)}
                 </option>
               ))}
             </Select>

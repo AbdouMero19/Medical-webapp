@@ -1,15 +1,14 @@
 import { useState } from 'react'
 import { format, isSameDay, isSameMonth } from 'date-fns'
-import { fr } from 'date-fns/locale'
 import { Plus } from 'lucide-react'
 import type {
   Appointment,
   AppointmentStatus
 } from '../../../../shared/types'
-import { dateInputValue } from '../../lib/format'
+import { dateInputValue, getDateLocale } from '../../lib/format'
 import { CalendarAppointment } from './CalendarAppointment'
 
-const weekdays = ['lun.', 'mar.', 'mer.', 'jeu.', 'ven.', 'sam.', 'dim.']
+const weekdayDates = ['2026-08-03', '2026-08-04', '2026-08-05', '2026-08-06', '2026-08-07', '2026-08-08', '2026-08-09']
 
 export function MonthCalendar({
   days,
@@ -54,7 +53,7 @@ export function MonthCalendar({
       }}
     >
       <div className="month-calendar__weekdays">
-        {weekdays.map((day) => <span key={day}>{day}</span>)}
+        {weekdayDates.map((day) => <span key={day}>{format(new Date(`${day}T12:00:00`), 'EEE', { locale: getDateLocale() })}</span>)}
       </div>
       <div className="month-calendar__grid">
         {days.map((day) => {
@@ -87,7 +86,7 @@ export function MonthCalendar({
                 <span>{dayAppointments.length ? `${dayAppointments.length} RDV` : ''}</span>
                 <button
                   type="button"
-                  aria-label={`Ajouter un rendez-vous le ${format(day, 'd MMMM', { locale: fr })}`}
+                  aria-label={`Ajouter un rendez-vous le ${format(day, 'd MMMM', { locale: getDateLocale() })}`}
                   onClick={(event) => {
                     event.stopPropagation()
                     onAdd(date)

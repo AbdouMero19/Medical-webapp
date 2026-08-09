@@ -14,7 +14,6 @@ import {
   startOfMonth,
   startOfWeek
 } from 'date-fns'
-import { fr } from 'date-fns/locale'
 import type {
   Appointment,
   AppointmentStatus,
@@ -29,7 +28,7 @@ import { Button } from '../components/ui/Button'
 import { Select } from '../components/ui/FormField'
 import { useToast } from '../components/ui/Toast'
 import { errorMessage, unwrap } from '../lib/api'
-import { dateInputValue, statusLabels } from '../lib/format'
+import { dateInputValue, getDateLocale, statusLabels } from '../lib/format'
 
 type CalendarView = 'day' | 'week' | 'month'
 
@@ -166,7 +165,7 @@ export function AppointmentsPage({
         reason: appointment.reason,
         notes: appointment.notes
       }))
-      notify(`Rendez-vous déplacé au ${format(parseISO(startAt), 'd MMMM à HH:mm', { locale: fr })}.`)
+      notify(`Rendez-vous déplacé au ${format(parseISO(startAt), 'd MMMM à HH:mm', { locale: getDateLocale() })}.`)
       setSelectedDate(startAt.slice(0, 10))
       await load()
     } catch (error) {
@@ -186,10 +185,10 @@ export function AppointmentsPage({
   }
 
   const periodTitle = calendarView === 'day'
-    ? format(parseISO(selectedDate), 'EEEE d MMMM', { locale: fr })
+    ? format(parseISO(selectedDate), 'EEEE d MMMM', { locale: getDateLocale() })
     : calendarView === 'week'
-      ? `Semaine du ${format(periodStart, 'd MMM', { locale: fr })} au ${format(addDays(periodStart, 6), 'd MMM yyyy', { locale: fr })}`
-      : format(parseISO(selectedDate), 'MMMM yyyy', { locale: fr })
+      ? `Semaine du ${format(periodStart, 'd MMM', { locale: getDateLocale() })} au ${format(addDays(periodStart, 6), 'd MMM yyyy', { locale: getDateLocale() })}`
+      : format(parseISO(selectedDate), 'MMMM yyyy', { locale: getDateLocale() })
 
   const calendarProps = {
     days: visibleDays,

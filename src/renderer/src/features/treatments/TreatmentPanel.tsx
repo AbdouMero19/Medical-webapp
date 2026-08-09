@@ -6,19 +6,24 @@ import {
   ChevronUp,
   Edit3,
   Plus,
-  Stethoscope
+  Stethoscope,
+  Trash2
 } from 'lucide-react'
 import type { PatientDetail, SessionUser, Treatment, TreatmentStatus } from '../../../../shared/types'
 import { Button } from '../../components/ui/Button'
 import { EmptyState } from '../../components/ui/EmptyState'
 import { Select } from '../../components/ui/FormField'
 import { Pagination } from '../../components/ui/Pagination'
+import { Modal } from '../../components/ui/Modal'
+import { useToast } from '../../components/ui/Toast'
+import { errorMessage, unwrap } from '../../lib/api'
 import {
   formatDate,
   formatMoney,
   treatmentStatusLabels,
   treatmentToothStatusLabels
 } from '../../lib/format'
+import { treatmentDisplayLabel } from '../../lib/treatments'
 import { TreatmentForm } from './TreatmentForm'
 import { TreatmentProgressForm } from './TreatmentProgressForm'
 import { ToothIcon } from './ToothIcon'
@@ -37,9 +42,12 @@ export function TreatmentPanel({
   onReload: () => void
   focusedTreatmentId?: string | null
 }) {
+  const notify = useToast()
   const [formOpen, setFormOpen] = useState(false)
   const [editing, setEditing] = useState<Treatment | null>(null)
   const [progressTreatment, setProgressTreatment] = useState<Treatment | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<Treatment | null>(null)
+  const [deleting, setDeleting] = useState(false)
   const [statusFilter, setStatusFilter] = useState<'all' | TreatmentStatus>('all')
   const [paymentFilter, setPaymentFilter] = useState<PaymentFilter>('all')
   const [page, setPage] = useState(1)
@@ -83,6 +91,22 @@ export function TreatmentPanel({
     const lastPage = Math.max(1, Math.ceil(filteredTreatments.length / PAGE_SIZE))
     if (page > lastPage) setPage(lastPage)
   }, [filteredTreatments.length, page])
+
+  const confirmDelete = async () => {
+    if (!deleteTarget) return
+    try {
+      setDeleting(true)
+      unwrap(await window.clinic.deleteTreatment(deleteTarget.id))
+      notify('Traitement supprimé.')
+      if (expandedId === deleteTarget.id) setExpandedId(null)
+      setDeleteTarget(null)
+      onReload()
+    } catch (error) {
+      notify(errorMessage(error), 'error')
+    } finally {
+      setDeleting(false)
+    }
+  }
 
   return (
     <>
@@ -133,7 +157,7 @@ export function TreatmentPanel({
                     <span className="treatment-card__icon"><Stethoscope size={18} /></span>
                     <div>
                       <span className="treatment-status" data-status={treatment.status}>{treatmentStatusLabels[treatment.status]}</span>
-                      <h3>{treatment.title}</h3>
+                      <h3>{treatmentDisplayLabel(treatment)}</h3>
                       <p>Dr. {treatment.doctorName} · début {formatDate(treatment.startedAt)}</p>
                     </div>
                     <div className="treatment-card__progress">
@@ -185,6 +209,7 @@ export function TreatmentPanel({
                         )) : <p className="muted-copy">Aucun avancement enregistré.</p>}
                       </div>
                       <footer className="treatment-card__actions">
+                        <Button variant="danger" size="sm" icon={<Trash2 size={14} />} onClick={() => setDeleteTarget(treatment)}>Supprimer</Button>
                         <Button variant="secondary" size="sm" icon={<Edit3 size={14} />} onClick={() => { setEditing(treatment); setFormOpen(true) }}>Modifier le plan</Button>
                         {!['completed', 'cancelled'].includes(treatment.status) && (
                           <Button size="sm" icon={<CalendarPlus size={14} />} onClick={() => setProgressTreatment(treatment)}>Ajouter un avancement</Button>
@@ -229,6 +254,27 @@ export function TreatmentPanel({
         patient={patient}
         treatment={progressTreatment}
       />
+      <Modal
+        open={Boolean(deleteTarget)}
+        onClose={() => { if (!deleting) setDeleteTarget(null) }}
+        title="Supprimer le traitement"
+        description={deleteTarget ? treatmentDisplayLabel(deleteTarget) : undefined}
+        size="sm"
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setDeleteTarget(null)} disabled={deleting}>Annuler</Button>
+            <Button variant="danger" icon={<Trash2 size={15} />} loading={deleting} onClick={() => void confirmDelete()}>Confirmer la suppression</Button>
+          </>
+        }
+      >
+        <div className="treatment-delete-warning">
+          <Trash2 size={22} />
+          <div>
+            <strong>Cette action retirera le traitement du dossier actif.</strong>
+            <p>Il sera masqué du dossier clinique actif. Ses avancements, sa facture et ses paiements resteront conservés dans le journal financier et le journal d’activité.</p>
+          </div>
+        </div>
+      </Modal>
     </>
   )
 }

@@ -1,13 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { addDays, format, isSameDay, parseISO, startOfWeek } from 'date-fns'
-import { fr } from 'date-fns/locale'
 import { CalendarDays, ChevronLeft, ChevronRight, Clock3 } from 'lucide-react'
 import type { Appointment } from '../../../../shared/types'
 import { Button } from '../../components/ui/Button'
 import { Modal } from '../../components/ui/Modal'
 import { useToast } from '../../components/ui/Toast'
 import { errorMessage, unwrap } from '../../lib/api'
-import { dateInputValue, formatTime, statusLabels } from '../../lib/format'
+import { dateInputValue, formatTime, getDateLocale, statusLabels } from '../../lib/format'
 
 const HOUR_HEIGHT = 64
 const DAY_MINUTES = 24 * 60
@@ -137,8 +136,8 @@ export function TreatmentAppointmentPicker({
             <button className="icon-button" type="button" onClick={() => move(1)} aria-label="Période suivante"><ChevronRight size={18} /></button>
           </div>
           <strong>{view === 'week'
-            ? `Semaine du ${format(weekStart, 'd MMMM yyyy', { locale: fr })}`
-            : format(parseISO(selectedDate), 'EEEE d MMMM yyyy', { locale: fr })}</strong>
+            ? `Semaine du ${format(weekStart, 'd MMMM yyyy', { locale: getDateLocale() })}`
+            : format(parseISO(selectedDate), 'EEEE d MMMM yyyy', { locale: getDateLocale() })}</strong>
           <div className="calendar-view-toggle" aria-label="Vue du sélecteur de créneau">
             <button type="button" className={view === 'week' ? 'is-active' : ''} onClick={() => setView('week')}>Semaine</button>
             <button type="button" className={view === 'day' ? 'is-active' : ''} onClick={() => setView('day')}>Jour</button>
@@ -161,7 +160,7 @@ export function TreatmentAppointmentPicker({
                     setView('day')
                   }}
                 >
-                  <span><small>{format(day, 'EEE', { locale: fr })}</small><strong>{format(day, 'd')}</strong></span>
+                  <span><small>{format(day, 'EEE', { locale: getDateLocale() })}</small><strong>{format(day, 'd')}</strong></span>
                   <em>{dayItems.length} rendez-vous</em>
                   <div>
                     {dayItems.length ? dayItems.slice(0, 5).map((appointment) => (

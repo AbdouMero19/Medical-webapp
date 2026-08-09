@@ -17,6 +17,12 @@ export type OdontogramEffect =
   | 'post_core'
   | 'veneer'
   | 'sealant'
+  | 'composite_filling'
+  | 'amalgam_filling'
+  | 'inlay_onlay'
+  | 'orthodontic'
+  | 'bridge'
+  | 'temporary_crown'
 
 export interface OdontogramEffectState {
   effect: OdontogramEffect
@@ -26,6 +32,7 @@ export interface OdontogramEffectState {
 export interface SessionUser {
   id: string
   displayName: string
+  phone: string
   role: Role
 }
 
@@ -36,6 +43,7 @@ export interface PublicUser {
 }
 
 export interface BrandTheme {
+  colorContrast?: number
   brand: string
   brandDark: string
   brandSoft: string
@@ -316,6 +324,7 @@ export interface AuditEvent {
 export interface UserAccount {
   id: string
   displayName: string
+  phone: string
   role: Role
   isActive: boolean
   lastLoginAt: string | null
@@ -425,6 +434,12 @@ export interface TreatmentInput {
   plannedPriceMinor?: number
   startedAt: string
   status?: TreatmentStatus
+  nextAppointment?: {
+    startAt: string
+    durationMinutes: number
+    reason: string
+    notes?: string
+  }
   teeth: Array<{
     toothCode: string
     procedureId?: string | null
@@ -479,6 +494,7 @@ export interface ClinicApi {
     reason?: string
   }) => Promise<ApiResult>
   saveTreatment: (input: TreatmentInput) => Promise<ApiResult<{ id: string }>>
+  deleteTreatment: (id: string) => Promise<ApiResult>
   addTreatmentProgress: (input: TreatmentProgressInput) => Promise<ApiResult<{ id: string }>>
   recordPayment: (input: {
     patientId: string
@@ -508,9 +524,14 @@ export interface ClinicApi {
   listPublicUsers: () => Promise<ApiResult<PublicUser[]>>
   createUser: (input: {
     displayName: string
+    phone?: string
     password: string
     role: Role
   }) => Promise<ApiResult<{ id: string }>>
+  updateOwnProfile: (input: {
+    displayName: string
+    phone: string
+  }) => Promise<ApiResult<SessionUser>>
   toggleUser: (input: { id: string; isActive: boolean }) => Promise<ApiResult>
   changeUserPassword: (input: { id: string; newPassword: string }) => Promise<ApiResult>
   listAudit: (input?: { query?: string; limit?: number }) => Promise<ApiResult<AuditEvent[]>>

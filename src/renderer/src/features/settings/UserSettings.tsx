@@ -14,6 +14,7 @@ export function UserSettings() {
   const [users, setUsers] = useState<UserAccount[]>([])
   const [modalOpen, setModalOpen] = useState(false)
   const [displayName, setDisplayName] = useState('')
+  const [phone, setPhone] = useState('')
   const [password, setPassword] = useState('')
   const [role, setRole] = useState<Role>('assistant')
   const [saving, setSaving] = useState(false)
@@ -32,10 +33,11 @@ export function UserSettings() {
     event.preventDefault()
     try {
       setSaving(true)
-      unwrap(await window.clinic.createUser({ displayName, password, role }))
+      unwrap(await window.clinic.createUser({ displayName, phone, password, role }))
       notify('Compte utilisateur créé.')
       setModalOpen(false)
       setDisplayName('')
+      setPhone('')
       setPassword('')
       await load()
     } catch (error) {
@@ -99,7 +101,7 @@ export function UserSettings() {
             </span>
             <div>
               <strong>{user.displayName}</strong>
-              <span>{roleLabel(user.role)}</span>
+              <span>{roleLabel(user.role)}{user.phone ? ` · ${user.phone}` : ''}</span>
             </div>
             <span>{user.lastLoginAt ? `Vu ${formatDateTime(user.lastLoginAt)}` : 'Jamais connecté'}</span>
             <span className={user.isActive ? 'active-chip' : 'inactive-chip'}>
@@ -132,6 +134,14 @@ export function UserSettings() {
         <form id="user-form" className="stack-form" onSubmit={submit}>
           <Field label="Nom" required>
             <Input value={displayName} onChange={(event) => setDisplayName(event.target.value)} required />
+          </Field>
+          <Field label="Téléphone">
+            <Input
+              value={phone}
+              onChange={(event) => setPhone(event.target.value)}
+              maxLength={50}
+              placeholder="0550 00 00 00"
+            />
           </Field>
           <Field label="Mot de passe" hint="Au moins 4 caractères" required>
             <Input

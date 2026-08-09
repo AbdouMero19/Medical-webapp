@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
-import { Trash2 } from 'lucide-react'
+import { CalendarPlus, Check, Trash2 } from 'lucide-react'
 import type {
   OdontogramEffectState,
   PatientDetail,
@@ -8,16 +8,18 @@ import type {
   SessionUser,
   Treatment,
   TreatmentInput,
-  TreatmentScope
+  TreatmentScope,
+  TreatmentStatus
 } from '../../../../shared/types'
 import { Button } from '../../components/ui/Button'
 import { Field, Input, Select, Textarea } from '../../components/ui/FormField'
 import { Modal } from '../../components/ui/Modal'
 import { useToast } from '../../components/ui/Toast'
 import { errorMessage, unwrap } from '../../lib/api'
-import { dateInputValue, formatMoney } from '../../lib/format'
+import { dateInputValue, formatDateTime, formatMoney, treatmentStatusLabels } from '../../lib/format'
 import { DentalChart } from './DentalChart'
 import { ToothIcon } from './ToothIcon'
+import { TreatmentAppointmentPicker } from './TreatmentAppointmentPicker'
 
 type ToothPlan = TreatmentInput['teeth'][number]
 
@@ -56,7 +58,14 @@ export function TreatmentForm({
   const [procedureName, setProcedureName] = useState('')
   const [plannedPrice, setPlannedPrice] = useState('')
   const [startedAt, setStartedAt] = useState(dateInputValue())
+  const [status, setStatus] = useState<TreatmentStatus>('in_progress')
   const [teeth, setTeeth] = useState<ToothPlan[]>([])
+  const [scheduleNext, setScheduleNext] = useState(false)
+  const [nextDate, setNextDate] = useState('')
+  const [nextTime, setNextTime] = useState('09:00')
+  const [nextDuration, setNextDuration] = useState(30)
+  const [nextReason, setNextReason] = useState('Suite du traitement')
+  const [pickerOpen, setPickerOpen] = useState(false)
 
   useEffect(() => {
     if (!open) return
@@ -76,6 +85,13 @@ export function TreatmentForm({
     setProcedureName(treatment?.procedureName || '')
     setPlannedPrice(treatment ? String(treatment.plannedPriceMinor / 100) : '')
     setStartedAt(treatment?.startedAt || dateInputValue())
+    setStatus(treatment?.status || 'in_progress')
+    setScheduleNext(false)
+    setNextDate('')
+    setNextTime('09:00')
+    setNextDuration(30)
+    setNextReason('Suite du traitement')
+    setPickerOpen(false)
     setTeeth(treatment?.teeth.map((tooth) => ({
       toothCode: tooth.toothCode,
       procedureId: tooth.procedureId,
@@ -94,11 +110,15 @@ export function TreatmentForm({
   const selectedCodes = useMemo(() => new Set(teeth.map((tooth) => tooth.toothCode)), [teeth])
   const effectForTooth = (tooth: ToothPlan): OdontogramEffectState[] => {
     const effect = procedures.find((procedure) => procedure.id === tooth.procedureId)?.odontogramEffect || 'none'
-    return effect === 'none' ? [] : [{ effect, status: 'planned' }]
+    return effect === 'none' ? [] : [{ effect, status: status === 'completed' ? 'completed' : 'in_progress' }]
   }
   const previewEffectsByCode = useMemo(() => new Map(
     teeth.map((tooth) => [tooth.toothCode, effectForTooth(tooth)])
-  ), [procedures, teeth])
+  ), [procedures, status, teeth])
+
+  const selectedDoctorName = user.role === 'doctor'
+    ? user.displayName
+    : doctors.find((doctor) => doctor.id === doctorId)?.displayName || ''
 
   const changeScope = (nextScope: TreatmentScope) => {
     setScope(nextScope)
@@ -163,7 +183,13 @@ export function TreatmentForm({
         procedureName: scope === 'all' ? procedureName : '',
         plannedPriceMinor: scope === 'all' ? Math.round(Number(plannedPrice || 0) * 100) : 0,
         startedAt,
-        status: treatment?.status,
+        status: treatment?.status || status,
+        nextAppointment: !treatment && status === 'in_progress' && scheduleNext && nextDate ? {
+          startAt: `${nextDate}T${nextTime}`,
+          durationMinutes: nextDuration,
+          reason: nextReason,
+          notes: 'Planifié depuis la création du traitement'
+        } : undefined,
         teeth: scope === 'selected' ? teeth : []
       }))
       notify(treatment ? 'Traitement modifié.' : 'Traitement créé.')
@@ -177,8 +203,9 @@ export function TreatmentForm({
   }
 
   return (
+    <>
     <Modal
-      open={open}
+      open={open && !pickerOpen}
       onClose={onClose}
       title={treatment ? 'Modifier le traitement' : 'Nouveau traitement'}
       description={`${patient.firstName} ${patient.lastName} · un acte pour une dent ou un traitement global`}
@@ -215,6 +242,21 @@ export function TreatmentForm({
           <Field label="Objectif et plan général">
             <Textarea rows={2} value={description} onChange={(event) => setDescription(event.target.value)} />
           </Field>
+          {!treatment && (
+            <Field label="État initial du traitement" required>
+              <Select value={status} onChange={(event) => {
+                const nextStatus = event.target.value as TreatmentStatus
+                setStatus(nextStatus)
+                if (nextStatus === 'completed') {
+                  setScheduleNext(false)
+                  setNextDate('')
+                }
+              }}>
+                <option value="in_progress">{treatmentStatusLabels.in_progress}</option>
+                <option value="completed">{treatmentStatusLabels.completed}</option>
+              </Select>
+            </Field>
+          )}
         </div>
 
         <div className="form-section">
@@ -287,7 +329,77 @@ export function TreatmentForm({
             </div>
           </div>
         )}
+
+        {!treatment && status === 'in_progress' && (
+          <section className="form-section">
+            <span className="form-section__title">Prochain rendez-vous</span>
+            <button
+              type="button"
+              className={`follow-up-toggle ${scheduleNext ? 'is-active' : ''}`}
+              onClick={() => {
+                if (!doctorId) {
+                  notify('Sélectionnez d’abord le docteur responsable.', 'error')
+                  return
+                }
+                setPickerOpen(true)
+              }}
+            >
+              <span>{scheduleNext ? <Check size={16} /> : <CalendarPlus size={16} />}</span>
+              <div>
+                <strong>{scheduleNext
+                  ? `${formatDateTime(`${nextDate}T${nextTime}`)} · Modifier le créneau`
+                  : 'Planifier un rendez-vous'}</strong>
+                <small>Consultez le calendrier du docteur et choisissez un créneau libre.</small>
+              </div>
+            </button>
+            {scheduleNext && (
+              <div className="follow-up-details">
+                <div className="follow-up-selected-slot">
+                  <span><CalendarPlus size={16} /></span>
+                  <div><small>Créneau sélectionné</small><strong>{formatDateTime(`${nextDate}T${nextTime}`)}</strong></div>
+                  <Button type="button" variant="ghost" size="sm" onClick={() => setPickerOpen(true)}>Changer</Button>
+                  <Button type="button" variant="ghost" size="sm" onClick={() => {
+                    setScheduleNext(false)
+                    setNextDate('')
+                  }}>Retirer</Button>
+                </div>
+                <div className="form-grid form-grid--2">
+                  <Field label="Durée">
+                    <Select value={nextDuration} onChange={(event) => setNextDuration(Number(event.target.value))}>
+                      {[15, 20, 30, 45, 60, 90].map((duration) => <option key={duration} value={duration}>{duration} min</option>)}
+                    </Select>
+                  </Field>
+                  <Field label="Motif">
+                    <Input value={nextReason} onChange={(event) => setNextReason(event.target.value)} required />
+                  </Field>
+                </div>
+              </div>
+            )}
+          </section>
+        )}
+
+        {!treatment && status === 'completed' && (
+          <div className="completion-note"><Check size={16} /> {scope === 'all'
+            ? 'Le traitement global sera enregistré comme terminé et son montant sera facturé immédiatement.'
+            : 'Le traitement et la dent concernée seront enregistrés comme terminés. Le montant sera facturé immédiatement.'}</div>
+        )}
       </form>
     </Modal>
+    <TreatmentAppointmentPicker
+      open={open && pickerOpen}
+      doctorId={doctorId}
+      doctorName={selectedDoctorName}
+      patientName={`${patient.firstName} ${patient.lastName}`}
+      durationMinutes={nextDuration}
+      selectedStartAt={scheduleNext && nextDate ? `${nextDate}T${nextTime}` : undefined}
+      onCancel={() => setPickerOpen(false)}
+      onSelect={(startAt) => {
+        setNextDate(startAt.slice(0, 10))
+        setNextTime(startAt.slice(11, 16))
+        setScheduleNext(true)
+        setPickerOpen(false)
+      }}
+    />
+    </>
   )
 }

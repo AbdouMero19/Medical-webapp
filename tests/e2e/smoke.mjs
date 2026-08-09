@@ -43,6 +43,11 @@ try {
   await page.getByLabel('Téléphone').fill('0550 12 34 56')
   await page.locator('.branding-configurator input[type="file"]').setInputFiles(path.join(process.cwd(), 'build', 'icon.png'))
   await page.getByRole('heading', { name: 'Recadrer le logo' }).waitFor()
+  await page.getByLabel('Zoom').fill('1.62')
+  await page.getByRole('button', { name: 'Réinitialiser l’image', exact: true }).click()
+  if (await page.getByLabel('Zoom').inputValue() !== '1') {
+    throw new Error('The logo reset button did not restore the original zoom.')
+  }
   await page.getByLabel('Zoom').fill('1.24')
   const cropCanvas = page.locator('.logo-cropper canvas')
   const cropBox = await cropCanvas.boundingBox()
@@ -90,6 +95,12 @@ try {
   await page.getByLabel('Mot de passe').fill('1234')
   await page.getByRole('button', { name: 'Créer le cabinet' }).click()
   await page.getByRole('heading', { name: /voici votre journée/i }).waitFor()
+  await page.getByTitle('Modifier mes informations').click()
+  await page.getByRole('heading', { name: 'Mes informations', exact: true }).waitFor()
+  await page.getByLabel('Téléphone').fill('0770 11 22 33')
+  await page.getByRole('button', { name: 'Enregistrer', exact: true }).click()
+  await page.getByText('Vos informations ont été mises à jour.').waitFor()
+  await page.locator('.user-card').getByText('0770 11 22 33', { exact: true }).waitFor()
   await page.locator('.clinic-brand--sidebar img[alt="Logo Cabinet Dentaire El Amal"]').waitFor()
   await page.getByText('Cabinet Dentaire El Amal', { exact: true }).first().waitFor()
   const initialBranding = await page.evaluate(async () => {
@@ -106,6 +117,14 @@ try {
   if (!headerTime || !/^\d{2}:\d{2}$/.test(headerTime.trim())) {
     throw new Error(`The header time is missing or contains seconds: ${headerTime}`)
   }
+  await page.getByRole('button', { name: 'EN', exact: true }).click()
+  await page.getByRole('button', { name: 'Overview', exact: true }).waitFor()
+  await page.getByText('Encrypted local data', { exact: true }).waitFor()
+  if (await page.locator('html').getAttribute('lang') !== 'en') {
+    throw new Error('The English language switch did not update the document locale.')
+  }
+  await page.getByRole('button', { name: 'FR', exact: true }).click()
+  await page.getByRole('button', { name: 'Vue d’ensemble', exact: true }).waitFor()
 
   const staff = await page.evaluate(async () => {
     const doctor = await window.clinic.createUser({
@@ -140,6 +159,14 @@ try {
   await page.getByLabel('Nom du cabinet').waitFor()
   await page.getByLabel('Nom du cabinet').fill('Meridja Dental Center')
   await page.getByRole('button', { name: /Adapter au logo/ }).click()
+  const colorContrast = page.getByRole('slider', { name: 'Contraste des couleurs' })
+  await colorContrast.fill('118')
+  await page.getByText('118%', { exact: true }).waitFor()
+  if (await page.locator('.branding-preview__fields input').count() < 2
+    || await page.locator('.branding-preview__fields select').count() !== 1
+    || await page.locator('.branding-preview__fields textarea').count() !== 1) {
+    throw new Error('The branding preview does not show the representative form fields.')
+  }
   await page.getByRole('button', { name: 'Enregistrer les modifications' }).click()
   await page.getByText('Informations du cabinet enregistrées.').waitFor()
   const automaticBranding = await page.evaluate(async () => {
@@ -147,7 +174,8 @@ try {
     if (!settings.ok) throw new Error(settings.error)
     return settings.data
   })
-  if (!automaticBranding.useLogoColors || !automaticBranding.brandTheme) {
+  if (!automaticBranding.useLogoColors || !automaticBranding.brandTheme
+    || automaticBranding.brandTheme.colorContrast !== 118) {
     throw new Error('The automatically extracted logo theme was not enabled.')
   }
   await page.getByRole('button', { name: /Sauvegardes/ }).click()
@@ -168,8 +196,12 @@ try {
     throw new Error('The procedure form still exposes an obsolete procedure code.')
   }
   const visualEffectOptions = page.getByRole('radio')
-  if (await visualEffectOptions.count() !== 8) {
+  if (await visualEffectOptions.count() !== 14) {
     throw new Error('The procedure form does not show every visual effect as a preview option.')
+  }
+  const visualOptionTexts = await visualEffectOptions.allTextContents()
+  if (!visualOptionTexts.includes('Aucun changement visuel') || !visualOptionTexts.includes('Couronne provisoire')) {
+    throw new Error('The procedure visual selector does not display its effect names.')
   }
   const implantEffectOption = page.getByRole('radio', { name: /Implant/ })
   await implantEffectOption.click()
@@ -217,7 +249,7 @@ try {
       ? decodeURIComponent(source.slice(source.indexOf(',') + 1))
       : ''
   })
-  const crownSvg = await previewSvg(page.getByRole('radio', { name: /Couronne/ }))
+  const crownSvg = await previewSvg(page.getByRole('radio', { name: 'Couronne', exact: true }))
   const veneerSvg = await previewSvg(page.getByRole('radio', { name: /Facette/ }))
   if (!crownSvg.includes('#feffbf') || !veneerSvg.includes('#d9f2fb')) {
     throw new Error('Crown and veneer previews do not use clearly distinct materials.')
@@ -226,6 +258,21 @@ try {
   const postCoreSvg = await previewSvg(page.getByRole('radio', { name: /Tenon et faux-moignon/ }))
   if (!rootCanalSvg.includes('#388aca') || !postCoreSvg.includes('#aab5bd')) {
     throw new Error('Root-canal and post/core previews do not use clearly distinct materials.')
+  }
+  const addedEffectLayers = [
+    ['Obturation composite', 'filling-composite-occlusal'],
+    ['Obturation amalgame', 'filling-amalgam-occlusal'],
+    ['Inlay / Onlay', 'zircon-inlay'],
+    ['Appareil orthodontique', 'ortho-bracket'],
+    ['Bridge', 'zircon-bridge-connector'],
+    ['Couronne provisoire', 'temporary-crown']
+  ]
+  for (const [optionName, layerId] of addedEffectLayers) {
+    const svg = await previewSvg(page.getByRole('radio', { name: optionName, exact: true }))
+    const layer = svg.match(new RegExp(`<[^>]+\\bid="${layerId}"[^>]*>`))
+    if (!layer || /display\s*:\s*none/i.test(layer[0])) {
+      throw new Error(`The added ${optionName} visual does not show its ${layerId} layer.`)
+    }
   }
   await page.getByRole('button', { name: 'Annuler', exact: true }).click()
   const procedureRows = page.locator('.settings-row--procedure')
@@ -519,13 +566,24 @@ try {
   await page.locator('.payments-summary-card--paid').getByText('Total payé', { exact: true }).waitFor()
   let paymentHistoryRow = page.locator('.payment-history-row').filter({ hasText: 'Nadia Bensalem' })
   await paymentHistoryRow.getByText(/^À solder/).waitFor()
+  await paymentHistoryRow.getByRole('button', { name: 'P-00001', exact: true }).click()
+  if (await page.locator('.payments-toolbar .search-box input').inputValue() !== 'P-00001') {
+    throw new Error('Clicking the patient ID did not filter the payment history by that ID.')
+  }
   await paymentHistoryRow.getByRole('button', { name: 'Nadia Bensalem', exact: true }).click()
   await page.getByRole('heading', { name: 'Nadia Bensalem', exact: true }).waitFor()
+  await page.locator('.detail-tabs').getByRole('button', { name: 'Paiements', exact: true }).click()
+  await page.getByRole('heading', { name: 'Paiements', exact: true }).waitFor()
+  if (await page.locator('.payments-toolbar .search-box input').inputValue() !== 'P-00001') {
+    throw new Error('Patient payment navigation did not prefill the unique patient number.')
+  }
   await page.locator('.sidebar').getByRole('button', { name: 'Paiements', exact: true }).click()
   paymentHistoryRow = page.locator('.payment-history-row').filter({ hasText: 'Nadia Bensalem' })
   const paidTreatmentTitle = financialOverview.payments[0].allocations[0].treatmentTitle
+  const paidTreatmentTooth = financialOverview.payments[0].allocations[0].toothCode
   if (!paidTreatmentTitle) throw new Error('The payment history has no linked treatment title.')
-  await paymentHistoryRow.getByRole('button', { name: paidTreatmentTitle, exact: true }).click()
+  if (!paidTreatmentTooth) throw new Error('The payment history has no linked treatment tooth number.')
+  await paymentHistoryRow.getByRole('button', { name: `${paidTreatmentTitle} · Dent ${paidTreatmentTooth}`, exact: true }).click()
   await page.getByRole('heading', { name: 'Traitements', exact: true }).waitFor()
   await page.locator('.treatment-card.is-expanded').filter({ hasText: paidTreatmentTitle }).waitFor()
   await page.locator('.sidebar').getByRole('button', { name: 'Paiements', exact: true }).click()
@@ -1111,6 +1169,15 @@ try {
   await page.getByText('Bensalem Nadia').click()
   await page.getByRole('button', { name: 'Plan général' }).click()
   await page.getByRole('heading', { name: 'Plan général' }).waitFor()
+  await page.getByText('Traitements par dent', { exact: true }).waitFor()
+  if (await page.locator('.general-plan .dental-tooth.is-focused').count()) {
+    throw new Error('The general plan focused a tooth by default instead of showing all treatments.')
+  }
+  const generalPlanFinance = page.locator('.general-plan__finance').first()
+  await generalPlanFinance.waitFor()
+  if (!/Facturé/.test(await generalPlanFinance.innerText()) || !/Reste|Payé intégralement/.test(await generalPlanFinance.innerText())) {
+    throw new Error('The general plan treatment item does not show its invoice and remaining payment status.')
+  }
   const stackedToothLayers = await page
     .getByRole('button', { name: 'Dent 16, sélectionnée' })
     .locator('img')
@@ -1137,6 +1204,7 @@ try {
   await page.locator('.general-plan__treatment-card').filter({ hasText: '16' }).first().click()
   await page.getByRole('heading', { name: 'Traitements', exact: true }).waitFor()
   await page.locator('.treatment-card.is-expanded').filter({ hasText: 'Dent 16' }).waitFor()
+  await page.locator('.treatment-card.is-expanded').getByRole('button', { name: 'Supprimer', exact: true }).waitFor()
   const pickerTreatmentCard = page.locator('.treatment-card').filter({ hasText: 'Dent 11' }).first()
   await pickerTreatmentCard.getByText(pickerTreatmentName).first().waitFor()
   await pickerTreatmentCard.locator('.treatment-card__summary').click()
@@ -1181,6 +1249,15 @@ try {
   if (!pickerAppointment) throw new Error('Saving the advancement did not create the calendar-picked appointment.')
   await page.getByRole('button', { name: 'Nouveau traitement' }).click()
   await page.getByLabel('Docteur responsable').selectOption(staff.doctorId)
+  if (await page.getByLabel('État initial du traitement').inputValue() !== 'in_progress') {
+    throw new Error('A new treatment does not default to the in-progress state.')
+  }
+  await page.getByRole('button', { name: /Planifier un rendez-vous/ }).waitFor()
+  await page.getByLabel('État initial du traitement').selectOption('completed')
+  if (await page.getByRole('button', { name: /Planifier un rendez-vous/ }).count()) {
+    throw new Error('The appointment planner remains visible for a completed treatment.')
+  }
+  await page.getByLabel('État initial du traitement').selectOption('in_progress')
   if (await page.getByLabel('Titre').count()) {
     throw new Error('The obsolete treatment title field is still visible.')
   }
@@ -1280,14 +1357,18 @@ try {
     checks: [
       'first-run setup',
       'name-only staff accounts and login',
+      'self-service user name and phone editing',
       'one-time developer activation gate',
       'invalid developer-code rejection',
       'Dentia fallback branding',
       'local logo upload and cropping',
       'direct logo dragging with zoom-only slider',
       'free-form side and corner logo cropping',
+      'logo crop reset',
       'offline uniform-background removal',
       'automatic logo-derived theme with Dentia-color override',
+      'persistent adjustable logo-theme contrast',
+      'expanded form-control branding preview',
       'clinic-name persistence across restart',
       'name-only procedure configuration',
       'per-effect procedure tooth previews',
@@ -1338,17 +1419,25 @@ try {
       'appointment-to-patient navigation',
       'treatment-allocated cash payment ledger',
       'role-scoped read-only payment history page',
+      'clickable patient-ID payment-history filtering',
       'payment dashboard totals and chief-doctor filter',
       'assistant payment-history denial',
       'outstanding-treatment payment indicator',
       'payment-to-patient and payment-to-treatment navigation',
+      'patient-to-filtered-payment-history navigation',
       'single-tooth treatment selection',
       'act-derived treatment title',
       'procedure-driven treatment-form tooth preview',
       'patient general dental plan',
+      'all-teeth default general-plan history',
+      'general-plan treatment payment status',
+      'tooth-aware treatment labels across cards, selectors and payments',
       'stacked root-canal, post/core, and crown graphics',
       'general-plan exact-treatment navigation',
       'assistant treatment entry with doctor assignment',
+      'initial treatment status and appointment option',
+      'confirmed treatment deletion control',
+      'history-preserving deletion of paid and advanced treatments',
       'treatment advancement calendar slot picker',
       'single-tooth automatic advancement association',
       'treatment advancement draft preservation',
@@ -1357,6 +1446,8 @@ try {
       'quarter-hour appointment input',
       'appointment patient search by first name, last name and phone',
       'improved compact-text readability',
+      'six additional labeled odontogram choices',
+      'persistent French and English interface switch',
       'optional appointment reason',
       'separate provisional patient identity fields',
       'patient treating-doctor summary',

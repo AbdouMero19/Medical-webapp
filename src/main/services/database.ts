@@ -189,9 +189,9 @@ export class ClinicDatabase {
 
       db.prepare(`
         INSERT INTO users (
-          id, username, display_name, role, password_hash,
+          id, username, display_name, phone, role, password_hash,
           is_active, created_at, updated_at
-        ) VALUES (?, ?, ?, 'chief_doctor', ?, 1, ?, ?)
+        ) VALUES (?, ?, ?, '', 'chief_doctor', ?, 1, ?, ?)
       `).run(
         userId,
         userId,
@@ -210,6 +210,7 @@ export class ClinicDatabase {
     return {
       id: userId,
       displayName: cleanText(input.doctorName),
+      phone: '',
       role: 'chief_doctor'
     }
   }
@@ -217,7 +218,7 @@ export class ClinicDatabase {
   authenticate(userId: string, password: string): SessionUser | null {
     const db = this.requireDb()
     const row = db.prepare(`
-      SELECT id, display_name, role, password_hash, is_active
+      SELECT id, display_name, phone, role, password_hash, is_active
       FROM users WHERE id = ?
     `).get(userId) as Row | undefined
 
@@ -231,6 +232,7 @@ export class ClinicDatabase {
     return {
       id: row.id,
       displayName: row.display_name,
+      phone: row.phone || '',
       role: row.role
     }
   }
@@ -347,6 +349,7 @@ export class ClinicDatabase {
           FROM treatments t
           JOIN users d ON d.id = t.doctor_id
           WHERE t.patient_id = p.id
+            AND t.deleted_at IS NULL
             AND (? IS NULL OR t.doctor_id = ?)
           ORDER BY
             COALESCE(
@@ -522,6 +525,7 @@ export class ClinicDatabase {
           FROM treatments t
           JOIN users d ON d.id = t.doctor_id
           WHERE t.patient_id = p.id
+            AND t.deleted_at IS NULL
             AND (? IS NULL OR t.doctor_id = ?)
           ORDER BY
             COALESCE(
@@ -738,7 +742,11 @@ export class ClinicDatabase {
     const db = this.requireDb()
     const id = input.id || randomUUID()
     const existing = input.id
-      ? db.prepare('SELECT id, doctor_id, scope FROM treatments WHERE id = ?').get(input.id) as Row | undefined
+        ? db.prepare(`
+          SELECT id, doctor_id, scope, procedure_id, procedure_name, planned_price_minor
+          FROM treatments
+          WHERE id = ? AND deleted_at IS NULL
+        `).get(input.id) as Row | undefined
       : null
     if (input.id && !existing) throw new Error('Traitement introuvable.')
     if (existing && actor.role === 'doctor' && existing.doctor_id !== actor.id) {
@@ -753,6 +761,14 @@ export class ClinicDatabase {
         SELECT 1 AS used FROM payment_allocations WHERE treatment_id = ?
         LIMIT 1
       `).get(existing.id, existing.id, existing.id))
+      : false
+    const hasClinicalOrPaymentHistory = existing
+      ? Boolean(db.prepare(`
+        SELECT 1 AS used FROM visits WHERE treatment_id = ?
+        UNION ALL
+        SELECT 1 AS used FROM payment_allocations WHERE treatment_id = ?
+        LIMIT 1
+      `).get(existing.id, existing.id))
       : false
     if (existing && existing.scope !== input.scope && hasHistory) {
       throw new Error('La portée ne peut plus être modifiée après un avancement, une facture ou un paiement.')
@@ -772,6 +788,28 @@ export class ClinicDatabase {
       : cleanText(input.teeth[0]?.procedureName)
     if (!derivedTitle) throw new Error('Sélectionnez un acte pour ce traitement.')
 
+    if (existing && hasClinicalOrPaymentHistory) {
+      const currentTooth = existing.scope === 'selected'
+        ? db.prepare(`
+            SELECT tooth_code, procedure_id, procedure_name, planned_price_minor
+            FROM treatment_teeth WHERE treatment_id = ? LIMIT 1
+          `).get(existing.id) as Row | undefined
+        : null
+      const financialPlanChanged = input.scope === 'all'
+        ? existing.scope !== 'all'
+          || existing.procedure_id !== (input.procedureId || null)
+          || existing.procedure_name !== cleanText(input.procedureName)
+          || Number(existing.planned_price_minor) !== Math.max(0, Math.round(input.plannedPriceMinor || 0))
+        : existing.scope !== 'selected'
+          || currentTooth?.tooth_code !== input.teeth[0]?.toothCode
+          || currentTooth?.procedure_id !== (input.teeth[0]?.procedureId || null)
+          || currentTooth?.procedure_name !== cleanText(input.teeth[0]?.procedureName)
+          || Number(currentTooth?.planned_price_minor || 0) !== Math.max(0, Math.round(input.teeth[0]?.plannedPriceMinor || 0))
+      if (financialPlanChanged) {
+        throw new Error('L’acte, la dent et le prix ne peuvent plus être modifiés après un avancement ou un paiement.')
+      }
+    }
+
     const timestamp = nowIso()
     const doctorId = existing
       ? actor.role !== 'doctor'
@@ -781,7 +819,10 @@ export class ClinicDatabase {
     if (existing && doctorId !== existing.doctor_id && hasHistory) {
       throw new Error('Le docteur ne peut plus être modifié après un avancement, une facture ou un paiement.')
     }
-    const status = input.status || (existing ? undefined : 'planned')
+    const status = input.status || (existing ? undefined : 'in_progress')
+    if (input.nextAppointment && status !== 'in_progress') {
+      throw new Error('Un rendez-vous ne peut être planifié ici que pour un traitement en cours.')
+    }
     const procedureEffectStatement = db.prepare(`
       SELECT odontogram_effect FROM procedures WHERE id = ? AND archived_at IS NULL
     `)
@@ -791,13 +832,20 @@ export class ClinicDatabase {
       return (procedure?.odontogram_effect || 'none') as OdontogramEffect
     }
 
+    let nextAppointmentId: string | null = null
     db.transaction(() => {
       if (existing) {
         db.prepare(`
           UPDATE treatments SET
             doctor_id = ?, title = ?, diagnosis = ?, description = ?, scope = ?,
             procedure_id = ?, procedure_name = ?, planned_price_minor = ?,
-            status = COALESCE(?, status), started_at = ?, updated_at = ?
+            status = COALESCE(?, status),
+            completed_at = CASE
+              WHEN ? = 'completed' THEN COALESCE(completed_at, ?)
+              WHEN ? IS NOT NULL THEN NULL
+              ELSE completed_at
+            END,
+            started_at = ?, updated_at = ?
           WHERE id = ?
         `).run(
           doctorId,
@@ -809,6 +857,9 @@ export class ClinicDatabase {
           input.scope === 'all' ? cleanText(input.procedureName) : '',
           input.scope === 'all' ? Math.max(0, Math.round(input.plannedPriceMinor || 0)) : 0,
           status || null,
+          status || null,
+          timestamp,
+          status || null,
           input.startedAt,
           timestamp,
           id
@@ -819,7 +870,7 @@ export class ClinicDatabase {
             id, patient_id, doctor_id, title, diagnosis, description, scope,
             procedure_id, procedure_name, planned_price_minor,
             status, started_at, completed_at, created_by, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `).run(
           id,
           input.patientId,
@@ -831,8 +882,9 @@ export class ClinicDatabase {
           input.scope === 'all' ? input.procedureId || null : null,
           input.scope === 'all' ? cleanText(input.procedureName) : '',
           input.scope === 'all' ? Math.max(0, Math.round(input.plannedPriceMinor || 0)) : 0,
-          status || 'planned',
+          status || 'in_progress',
           input.startedAt,
+          status === 'completed' ? timestamp : null,
           actor.id,
           timestamp,
           timestamp
@@ -870,7 +922,7 @@ export class ClinicDatabase {
             INSERT INTO treatment_teeth (
               id, treatment_id, tooth_code, procedure_id, procedure_name, odontogram_effect,
               planned_price_minor, status, notes, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, 'planned', ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           `).run(
             randomUUID(),
             id,
@@ -879,6 +931,7 @@ export class ClinicDatabase {
             cleanText(tooth.procedureName),
             odontogramEffectFor(tooth.procedureId),
             Math.max(0, Math.round(tooth.plannedPriceMinor)),
+            status === 'completed' ? 'completed' : status === 'in_progress' ? 'in_progress' : 'planned',
             cleanText(tooth.notes),
             timestamp,
             timestamp
@@ -899,21 +952,174 @@ export class ClinicDatabase {
         if (!used) db.prepare('DELETE FROM treatment_teeth WHERE id = ?').run(removed.id)
       }
 
+      if (status === 'completed') {
+        db.prepare(`
+          UPDATE treatment_teeth SET status = 'completed', updated_at = ?
+          WHERE treatment_id = ?
+        `).run(timestamp, id)
+      }
+
+      if (!existing) {
+        if (input.scope === 'all') {
+          const amount = Math.max(0, Math.round(input.plannedPriceMinor || 0))
+          if (amount > 0) {
+            db.prepare(`
+              INSERT INTO charges (
+                id, patient_id, visit_id, treatment_id, treatment_tooth_id,
+                tooth_code, description, amount_minor, created_by, created_at
+              ) VALUES (?, ?, NULL, ?, NULL, NULL, ?, ?, ?, ?)
+            `).run(
+              randomUUID(),
+              input.patientId,
+              id,
+              cleanText(input.procedureName) || derivedTitle,
+              amount,
+              actor.id,
+              timestamp
+            )
+          }
+        } else {
+          const tooth = db.prepare(`
+            SELECT id, tooth_code, procedure_name, planned_price_minor
+            FROM treatment_teeth WHERE treatment_id = ? LIMIT 1
+          `).get(id) as Row | undefined
+          if (tooth && Number(tooth.planned_price_minor) > 0) {
+            db.prepare(`
+              INSERT INTO charges (
+                id, patient_id, visit_id, treatment_id, treatment_tooth_id,
+                tooth_code, description, amount_minor, created_by, created_at
+              ) VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)
+            `).run(
+              randomUUID(),
+              input.patientId,
+              id,
+              tooth.id,
+              tooth.tooth_code,
+              `${tooth.procedure_name} · Dent ${tooth.tooth_code}`,
+              Number(tooth.planned_price_minor),
+              actor.id,
+              timestamp
+            )
+          }
+        }
+      } else if (!hasClinicalOrPaymentHistory) {
+        const tooth = input.scope === 'selected'
+          ? db.prepare(`
+              SELECT id, tooth_code, procedure_name, planned_price_minor
+              FROM treatment_teeth WHERE treatment_id = ? LIMIT 1
+            `).get(id) as Row | undefined
+          : null
+        const desiredAmount = input.scope === 'all'
+          ? Math.max(0, Math.round(input.plannedPriceMinor || 0))
+          : Number(tooth?.planned_price_minor || 0)
+        const desiredDescription = input.scope === 'all'
+          ? cleanText(input.procedureName) || derivedTitle
+          : `${tooth?.procedure_name || derivedTitle} · Dent ${tooth?.tooth_code || ''}`
+        const activeCharges = db.prepare(`
+          SELECT id FROM charges
+          WHERE treatment_id = ? AND voided_at IS NULL
+          ORDER BY created_at, id
+        `).all(id) as Row[]
+
+        if (desiredAmount <= 0) {
+          db.prepare(`
+            UPDATE charges SET
+              voided_at = ?, voided_by = ?, void_reason = 'Facture remplacée lors de la modification du traitement'
+            WHERE treatment_id = ? AND voided_at IS NULL
+          `).run(timestamp, actor.id, id)
+        } else if (activeCharges.length === 1) {
+          db.prepare(`
+            UPDATE charges SET
+              treatment_tooth_id = ?, tooth_code = ?, description = ?, amount_minor = ?
+            WHERE id = ?
+          `).run(
+            tooth?.id || null,
+            tooth?.tooth_code || null,
+            desiredDescription,
+            desiredAmount,
+            activeCharges[0].id
+          )
+        } else {
+          db.prepare(`
+            UPDATE charges SET
+              voided_at = ?, voided_by = ?, void_reason = 'Facture remplacée lors de la modification du traitement'
+            WHERE treatment_id = ? AND voided_at IS NULL
+          `).run(timestamp, actor.id, id)
+          db.prepare(`
+            INSERT INTO charges (
+              id, patient_id, visit_id, treatment_id, treatment_tooth_id,
+              tooth_code, description, amount_minor, created_by, created_at
+            ) VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)
+          `).run(
+            randomUUID(),
+            input.patientId,
+            id,
+            tooth?.id || null,
+            tooth?.tooth_code || null,
+            desiredDescription,
+            desiredAmount,
+            actor.id,
+            timestamp
+          )
+        }
+      }
+
+      if (input.nextAppointment) {
+        nextAppointmentId = this.saveAppointment({
+          doctorId,
+          patientId: input.patientId,
+          startAt: input.nextAppointment.startAt,
+          durationMinutes: input.nextAppointment.durationMinutes,
+          reason: input.nextAppointment.reason,
+          notes: input.nextAppointment.notes || `Planifié depuis le traitement : ${derivedTitle}`
+        }, actor)
+      }
+
       this.audit(actor.id, existing ? 'treatment.update' : 'treatment.create', 'treatment', id, {
         patientId: input.patientId,
         doctorId,
         scope: input.scope,
         procedureName: input.scope === 'all' ? cleanText(input.procedureName) : null,
-        teethCount: input.teeth.length
+        teethCount: input.teeth.length,
+        status: status || null,
+        nextAppointmentId
       })
     })()
     return id
   }
 
+  deleteTreatment(id: string, actor: SessionUser): void {
+    const db = this.requireDb()
+    const treatment = db.prepare(`
+      SELECT id, patient_id, doctor_id, title
+      FROM treatments
+      WHERE id = ? AND deleted_at IS NULL
+    `).get(id) as Row | undefined
+    if (!treatment) throw new Error('Traitement introuvable.')
+    if (actor.role === 'doctor' && treatment.doctor_id !== actor.id) {
+      throw new Error('Vous ne pouvez supprimer que vos propres traitements.')
+    }
+
+    const timestamp = nowIso()
+    db.transaction(() => {
+      db.prepare(`
+        UPDATE treatments SET
+          deleted_at = ?, deleted_by = ?, status = 'cancelled', updated_at = ?
+        WHERE id = ? AND deleted_at IS NULL
+      `).run(timestamp, actor.id, timestamp, id)
+      this.audit(actor.id, 'treatment.delete', 'treatment', id, {
+        patientId: treatment.patient_id,
+        doctorId: treatment.doctor_id,
+        title: treatment.title,
+        clinicalAndFinancialHistoryPreserved: true
+      })
+    })()
+  }
+
   addTreatmentProgress(input: TreatmentProgressInput, actor: SessionUser): string {
     const db = this.requireDb()
     const treatment = db.prepare(`
-      SELECT * FROM treatments WHERE id = ?
+      SELECT * FROM treatments WHERE id = ? AND deleted_at IS NULL
     `).get(input.treatmentId) as Row | undefined
     if (!treatment) throw new Error('Traitement introuvable.')
     if (actor.role === 'doctor' && treatment.doctor_id !== actor.id) {
@@ -1381,11 +1587,11 @@ export class ClinicDatabase {
               FROM treatment_teeth tt
               JOIN treatments t ON t.id = tt.treatment_id
               WHERE tt.treatment_id = ? AND tt.tooth_code = ?
-                AND t.patient_id = ? AND t.doctor_id = ?
+                AND t.patient_id = ? AND t.doctor_id = ? AND t.deleted_at IS NULL
             `).get(allocation.treatmentId, allocation.toothCode, patientId, doctorId) as Row | undefined
           : db.prepare(`
               SELECT id FROM treatments
-              WHERE id = ? AND patient_id = ? AND doctor_id = ?
+              WHERE id = ? AND patient_id = ? AND doctor_id = ? AND deleted_at IS NULL
             `).get(allocation.treatmentId, patientId, doctorId) as Row | undefined
         if (!target) {
           throw new Error(allocation.toothCode
@@ -1413,7 +1619,7 @@ export class ClinicDatabase {
               WHERE pa.treatment_id = t.id AND p.voided_at IS NULL
             ), 0) AS paid
           FROM treatments t
-          WHERE t.id = ? AND t.patient_id = ? AND t.doctor_id = ?
+          WHERE t.id = ? AND t.patient_id = ? AND t.doctor_id = ? AND t.deleted_at IS NULL
         `).get(treatmentId, patientId, doctorId) as Row | undefined
         if (!financials || allocatedAmount > Number(financials.charged) - Number(financials.paid)) {
           throw new Error('Le paiement dépasse le reste facturé du traitement sélectionné.')
@@ -1497,7 +1703,8 @@ export class ClinicDatabase {
         END
       ), 0) AS total
       FROM treatments t
-      WHERE t.status <> 'cancelled' AND (? IS NULL OR t.doctor_id = ?)
+      WHERE t.status <> 'cancelled' AND t.deleted_at IS NULL
+        AND (? IS NULL OR t.doctor_id = ?)
     `).get(doctorId, doctorId) as Row
     const charged = db.prepare(`
       SELECT COALESCE(SUM(c.amount_minor), 0) AS total
@@ -1530,6 +1737,12 @@ export class ClinicDatabase {
       SELECT
         pa.*,
         t.title AS treatment_title,
+        COALESCE(pa.tooth_code, (
+          SELECT tt.tooth_code
+          FROM treatment_teeth tt
+          WHERE tt.treatment_id = t.id
+          ORDER BY tt.id LIMIT 1
+        )) AS display_tooth_code,
         CASE WHEN t.id IS NULL THEN NULL ELSE MAX(0,
           COALESCE((
             SELECT SUM(c.amount_minor)
@@ -1572,7 +1785,7 @@ export class ClinicDatabase {
           id: allocation.id,
           treatmentId: allocation.treatment_id || null,
           treatmentTitle: allocation.treatment_title || null,
-          toothCode: allocation.tooth_code || null,
+          toothCode: allocation.display_tooth_code || null,
           amountMinor: Number(allocation.amount_minor),
           treatmentBalanceMinor: allocation.treatment_balance_minor === null
             ? null
@@ -1655,12 +1868,13 @@ export class ClinicDatabase {
 
   listUsers(): UserAccount[] {
     const rows = this.requireDb().prepare(`
-      SELECT id, display_name, role, is_active, last_login_at, created_at
+      SELECT id, display_name, phone, role, is_active, last_login_at, created_at
       FROM users ORDER BY role DESC, display_name COLLATE NOCASE
     `).all() as Row[]
     return rows.map((row) => ({
       id: row.id,
       displayName: row.display_name,
+      phone: row.phone || '',
       role: row.role,
       isActive: Boolean(row.is_active),
       lastLoginAt: row.last_login_at,
@@ -1696,7 +1910,7 @@ export class ClinicDatabase {
   }
 
   createUser(
-    input: { displayName: string; password: string; role: Role },
+    input: { displayName: string; phone?: string; password: string; role: Role },
     actorId: string
   ): string {
     const id = randomUUID()
@@ -1708,13 +1922,14 @@ export class ClinicDatabase {
     if (existing) throw new Error('Un compte utilise déjà ce nom.')
     this.requireDb().prepare(`
       INSERT INTO users (
-        id, username, display_name, role, password_hash,
+        id, username, display_name, phone, role, password_hash,
         is_active, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, 1, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)
     `).run(
       id,
       id,
       displayName,
+      cleanText(input.phone),
       input.role,
       hashPassword(input.password),
       timestamp,
@@ -1725,6 +1940,38 @@ export class ClinicDatabase {
       role: input.role
     })
     return id
+  }
+
+  updateOwnProfile(
+    id: string,
+    input: { displayName: string; phone: string }
+  ): SessionUser {
+    const displayName = cleanText(input.displayName)
+    const phone = cleanText(input.phone)
+    const existing = this.requireDb().prepare(`
+      SELECT id FROM users
+      WHERE display_name = ? COLLATE NOCASE AND id <> ?
+    `).get(displayName, id) as Row | undefined
+    if (existing) throw new Error('Un compte utilise déjà ce nom.')
+
+    const result = this.requireDb().prepare(`
+      UPDATE users
+      SET display_name = ?, phone = ?, updated_at = ?
+      WHERE id = ? AND is_active = 1
+    `).run(displayName, phone, nowIso(), id)
+    if (!result.changes) throw new Error('Compte introuvable ou désactivé.')
+    const row = this.requireDb().prepare(`
+      SELECT id, display_name, phone, role FROM users WHERE id = ?
+    `).get(id) as Row
+    this.audit(id, 'user.profile_update', 'user', id, {
+      fields: ['displayName', 'phone']
+    })
+    return {
+      id: row.id,
+      displayName: row.display_name,
+      phone: row.phone || '',
+      role: row.role
+    }
   }
 
   toggleUser(id: string, isActive: boolean, actorId: string): void {
@@ -1982,7 +2229,8 @@ export class ClinicDatabase {
         )) AS last_treatment_at
       FROM treatments t
       JOIN users d ON d.id = t.doctor_id
-      WHERE t.patient_id = ? AND (? IS NULL OR t.doctor_id = ?)
+      WHERE t.patient_id = ? AND t.deleted_at IS NULL
+        AND (? IS NULL OR t.doctor_id = ?)
       GROUP BY d.id, d.display_name, d.role
       ORDER BY
         active_treatment_count DESC,
@@ -2031,7 +2279,8 @@ export class ClinicDatabase {
         ) AS last_progress_at
       FROM treatments t
       JOIN users d ON d.id = t.doctor_id
-      WHERE t.patient_id = ? AND (? IS NULL OR t.doctor_id = ?)
+      WHERE t.patient_id = ? AND t.deleted_at IS NULL
+        AND (? IS NULL OR t.doctor_id = ?)
       ORDER BY
         t.created_at DESC,
         t.rowid DESC
@@ -2211,7 +2460,15 @@ export class ClinicDatabase {
       ORDER BY p.paid_at DESC, p.created_at DESC
     `).all(patientId, doctorId, doctorId) as Row[]
     const allocationStatement = this.requireDb().prepare(`
-      SELECT pa.*, t.title AS treatment_title
+      SELECT
+        pa.*,
+        t.title AS treatment_title,
+        COALESCE(pa.tooth_code, (
+          SELECT tt.tooth_code
+          FROM treatment_teeth tt
+          WHERE tt.treatment_id = t.id
+          ORDER BY tt.id LIMIT 1
+        )) AS display_tooth_code
       FROM payment_allocations pa
       LEFT JOIN treatments t ON t.id = pa.treatment_id
       WHERE pa.payment_id = ?
@@ -2232,7 +2489,7 @@ export class ClinicDatabase {
         id: allocation.id,
         treatmentId: allocation.treatment_id || null,
         treatmentTitle: allocation.treatment_title || null,
-        toothCode: allocation.tooth_code || null,
+        toothCode: allocation.display_tooth_code || null,
         amountMinor: Number(allocation.amount_minor),
         treatmentBalanceMinor: null
       }))
@@ -2395,6 +2652,7 @@ export class ClinicDatabase {
         id TEXT PRIMARY KEY,
         username TEXT NOT NULL UNIQUE COLLATE NOCASE,
         display_name TEXT NOT NULL,
+        phone TEXT NOT NULL DEFAULT '',
         role TEXT NOT NULL CHECK (role IN ('chief_doctor', 'doctor', 'assistant')),
         password_hash TEXT NOT NULL,
         is_active INTEGER NOT NULL DEFAULT 1,
@@ -2479,6 +2737,8 @@ export class ClinicDatabase {
         started_at TEXT NOT NULL,
         completed_at TEXT,
         created_by TEXT NOT NULL REFERENCES users(id),
+        deleted_at TEXT,
+        deleted_by TEXT REFERENCES users(id),
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
@@ -2681,6 +2941,11 @@ export class ClinicDatabase {
       }
     }
 
+    const userColumns = db.pragma('table_info(users)') as Row[]
+    if (!userColumns.some((column) => column.name === 'phone')) {
+      db.exec(`ALTER TABLE users ADD COLUMN phone TEXT NOT NULL DEFAULT ''`)
+    }
+
     const patientColumns = db.pragma('table_info(patients)') as Row[]
     if (!patientColumns.some((column) => column.name === 'is_incomplete')) {
       db.exec(`ALTER TABLE patients ADD COLUMN is_incomplete INTEGER NOT NULL DEFAULT 0`)
@@ -2722,6 +2987,12 @@ export class ClinicDatabase {
     }
     if (!treatmentColumns.some((column) => column.name === 'planned_price_minor')) {
       db.exec(`ALTER TABLE treatments ADD COLUMN planned_price_minor INTEGER NOT NULL DEFAULT 0`)
+    }
+    if (!treatmentColumns.some((column) => column.name === 'deleted_at')) {
+      db.exec(`ALTER TABLE treatments ADD COLUMN deleted_at TEXT`)
+    }
+    if (!treatmentColumns.some((column) => column.name === 'deleted_by')) {
+      db.exec(`ALTER TABLE treatments ADD COLUMN deleted_by TEXT REFERENCES users(id)`)
     }
     db.exec(`
       UPDATE treatments
@@ -2965,7 +3236,7 @@ export class ClinicDatabase {
       INSERT OR IGNORE INTO clinic_settings (id, updated_at) VALUES (1, ?)
     `).run(timestamp)
     db.prepare(`
-      INSERT OR REPLACE INTO meta (key, value) VALUES ('schema_version', '9')
+      INSERT OR REPLACE INTO meta (key, value) VALUES ('schema_version', '11')
     `).run()
 
     const procedureCount = db.prepare('SELECT count(*) AS count FROM procedures').get() as Row

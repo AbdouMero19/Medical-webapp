@@ -116,6 +116,12 @@ function graphicAsset(family: ToothFamily, effects: OdontogramEffectState[]): st
   const postStatus = strongest.get('post_core')
   const crownStatus = strongest.get('crown')
   const veneerStatus = strongest.get('veneer')
+  const compositeStatus = strongest.get('composite_filling')
+  const amalgamStatus = strongest.get('amalgam_filling')
+  const inlayStatus = strongest.get('inlay_onlay')
+  const orthodonticStatus = strongest.get('orthodontic')
+  const bridgeStatus = strongest.get('bridge')
+  const temporaryCrownStatus = strongest.get('temporary_crown')
 
   if (implantStatus) {
     svg = setElementDisplay(svg, 'tooth', false)
@@ -147,12 +153,15 @@ function graphicAsset(family: ToothFamily, effects: OdontogramEffectState[]): st
     })
   }
 
-  if (crownStatus) {
+  if (crownStatus || bridgeStatus) {
     svg = setElementDisplay(
       svg,
-      crownStatus === 'completed' ? 'zircon-crown' : 'crown-needed',
+      (crownStatus || bridgeStatus) === 'completed' ? 'zircon-crown' : 'crown-needed',
       true
     )
+    if (bridgeStatus) svg = setElementDisplay(svg, 'zircon-bridge-connector', true)
+  } else if (temporaryCrownStatus) {
+    svg = setElementDisplay(svg, 'temporary-crown', true)
   } else if (veneerStatus && !implantStatus) {
     svg = setElementDisplay(svg, 'zircon-veneer', true)
     svg = setElementStyles(svg, 'zircon-veneer', {
@@ -161,6 +170,16 @@ function graphicAsset(family: ToothFamily, effects: OdontogramEffectState[]): st
       opacity: '.88',
       'stroke-width': '.65px'
     })
+  }
+
+  if (!implantStatus && !crownStatus && !bridgeStatus && !temporaryCrownStatus) {
+    if (inlayStatus) svg = setElementDisplay(svg, 'zircon-inlay', true)
+    if (compositeStatus) svg = setElementDisplay(svg, 'filling-composite-occlusal', true)
+    if (amalgamStatus) svg = setElementDisplay(svg, 'filling-amalgam-occlusal', true)
+  }
+
+  if (orthodonticStatus && !implantStatus) {
+    svg = setElementDisplay(svg, 'ortho-bracket', true)
   }
 
   const sealantStatus = strongest.get('sealant')

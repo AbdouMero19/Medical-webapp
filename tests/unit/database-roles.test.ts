@@ -60,9 +60,9 @@ describe('doctor ownership and role visibility', () => {
       role: 'assistant'
     }, chief.id)
 
-    doctorA = { id: doctorAId, displayName: 'Docteur A', role: 'doctor' }
-    doctorB = { id: doctorBId, displayName: 'Docteur B', role: 'doctor' }
-    assistant = { id: assistantId, displayName: 'Assistante Test', role: 'assistant' }
+    doctorA = { id: doctorAId, displayName: 'Docteur A', phone: '', role: 'doctor' }
+    doctorB = { id: doctorBId, displayName: 'Docteur B', phone: '', role: 'doctor' }
+    assistant = { id: assistantId, displayName: 'Assistante Test', phone: '', role: 'assistant' }
   })
 
   afterEach(() => {
@@ -76,13 +76,13 @@ describe('doctor ownership and role visibility', () => {
       clinicName: 'Cabinet personnalisé',
       logoDataUrl,
       useLogoColors: true,
-      brandTheme: { ...DEFAULT_BRAND_THEME, brand: '#335577' }
+      brandTheme: { ...DEFAULT_BRAND_THEME, brand: '#335577', colorContrast: 119 }
     }, chief.id)
     expect(database.getSettings()).toMatchObject({
       clinicName: 'Cabinet personnalisé',
       logoDataUrl,
       useLogoColors: true,
-      brandTheme: { brand: '#335577' }
+      brandTheme: { brand: '#335577', colorContrast: 119 }
     })
     database.updateSettings({ clinicName: 'Meridja Dental Center' }, chief.id)
     const localBackupFolder = path.join(directory, 'backups-local')
@@ -104,6 +104,20 @@ describe('doctor ownership and role visibility', () => {
       password: '1234',
       role: 'doctor'
     }, chief.id)).toThrow(/utilise déjà ce nom/i)
+
+    const updated = database.updateOwnProfile(chief.id, {
+      displayName: 'Chef Test Modifié',
+      phone: '0550 11 22 33'
+    })
+    expect(updated).toMatchObject({
+      id: chief.id,
+      displayName: 'Chef Test Modifié',
+      phone: '0550 11 22 33'
+    })
+    expect(database.authenticate(chief.id, '1234')).toMatchObject({
+      displayName: 'Chef Test Modifié',
+      phone: '0550 11 22 33'
+    })
   })
 
   it('clears operational data while retaining clinic configuration and the primary chief', () => {
@@ -316,7 +330,7 @@ describe('doctor ownership and role visibility', () => {
     })
     expect(doctorAView.payments[0].allocations[0]).toMatchObject({
       treatmentId,
-      toothCode: null,
+      toothCode: '16',
       amountMinor: 100000
     })
     expect(doctorBView.treatments).toHaveLength(0)
@@ -659,6 +673,103 @@ describe('doctor ownership and role visibility', () => {
       .toBe(`${tomorrow}T09:00`)
   })
 
+  it('sets the initial treatment state, schedules follow-up and soft-deletes treatments while retaining history', () => {
+    const patientId = database.createPatient({
+      firstName: 'Parcours',
+      lastName: 'Traitement',
+      phone: ''
+    }, chief)
+    const inProgressId = database.saveTreatment({
+      patientId,
+      doctorId: doctorA.id,
+      diagnosis: '',
+      scope: 'selected',
+      startedAt: '2026-10-01',
+      status: 'in_progress',
+      nextAppointment: {
+        startAt: '2026-10-08T10:15',
+        durationMinutes: 45,
+        reason: 'Suite du traitement'
+      },
+      teeth: [{
+        toothCode: '24',
+        procedureName: 'Composite',
+        plannedPriceMinor: 180000
+      }]
+    }, assistant)
+
+    let detail = database.getPatient(patientId, chief)
+    expect(detail.treatments.find((item) => item.id === inProgressId)).toMatchObject({
+      status: 'in_progress',
+      chargedMinor: 180000,
+      balanceMinor: 180000
+    })
+    expect(detail.appointments).toEqual(expect.arrayContaining([expect.objectContaining({
+      doctorId: doctorA.id,
+      startAt: '2026-10-08T10:15',
+      reason: 'Suite du traitement'
+    })]))
+
+    const inProgressTooth = detail.treatments
+      .find((item) => item.id === inProgressId)?.teeth[0]
+    expect(inProgressTooth).toBeDefined()
+    database.addTreatmentProgress({
+      treatmentId: inProgressId,
+      progressDate: '2026-10-02',
+      generalNotes: 'Première séance enregistrée',
+      statusAfter: 'in_progress',
+      teeth: [{
+        treatmentToothId: inProgressTooth!.id,
+        statusAfter: 'in_progress',
+        notes: ''
+      }]
+    }, assistant)
+
+    const completedId = database.saveTreatment({
+      patientId,
+      doctorId: doctorA.id,
+      diagnosis: '',
+      scope: 'selected',
+      startedAt: '2026-10-01',
+      status: 'completed',
+      teeth: [{
+        toothCode: '25',
+        procedureName: 'Extraction',
+        plannedPriceMinor: 90000
+      }]
+    }, assistant)
+    detail = database.getPatient(patientId, chief)
+    expect(detail.treatments.find((item) => item.id === completedId)).toMatchObject({
+      status: 'completed',
+      chargedMinor: 90000,
+      teeth: [expect.objectContaining({ status: 'completed' })]
+    })
+
+    database.deleteTreatment(inProgressId, assistant)
+    detail = database.getPatient(patientId, chief)
+    expect(detail.treatments.some((item) => item.id === inProgressId)).toBe(false)
+    expect(detail.charges.find((charge) => charge.description.includes('Dent 24'))?.voidedAt).toBeNull()
+    expect(database.listAudit().find((event) => event.action === 'treatment.delete')?.actorName)
+      .toBe('Assistante Test')
+
+    database.recordPayment(
+      patientId,
+      doctorA.id,
+      10000,
+      '2026-10-01',
+      'Acompte',
+      [{ treatmentId: completedId, amountMinor: 10000 }],
+      assistant
+    )
+    database.deleteTreatment(completedId, assistant)
+    detail = database.getPatient(patientId, chief)
+    expect(detail.treatments.some((item) => item.id === completedId)).toBe(false)
+    expect(detail.payments[0].allocations[0]).toMatchObject({
+      treatmentId: completedId,
+      amountMinor: 10000
+    })
+  })
+
   it('supports one-price global treatments and treatment-level payments', () => {
     const patientId = database.createPatient({
       firstName: 'Global',
@@ -675,18 +786,24 @@ describe('doctor ownership and role visibility', () => {
       startedAt: '2026-08-11',
       teeth: []
     }, doctorA)
-    const beforeInvoice = database.getPatient(patientId, doctorA).treatments[0]
-    expect(beforeInvoice.chargedMinor).toBe(0)
-    expect(beforeInvoice.balanceMinor).toBe(0)
-    expect(() => database.recordPayment(
+    const beforeCompletion = database.getPatient(patientId, doctorA).treatments[0]
+    expect(beforeCompletion.status).toBe('in_progress')
+    expect(beforeCompletion.chargedMinor).toBe(320000)
+    expect(beforeCompletion.balanceMinor).toBe(320000)
+    database.recordPayment(
       patientId,
       doctorA.id,
       10000,
       '2026-08-11',
-      'Paiement avant facturation',
+      'Acompte avant la fin du traitement',
       [{ treatmentId, toothCode: null, amountMinor: 10000 }],
       doctorA
-    )).toThrow('facturé')
+    )
+    expect(database.getPatient(patientId, doctorA).treatments[0]).toMatchObject({
+      status: 'in_progress',
+      paidMinor: 10000,
+      balanceMinor: 310000
+    })
     database.addTreatmentProgress({
       treatmentId,
       progressDate: '2026-08-11',
@@ -720,8 +837,8 @@ describe('doctor ownership and role visibility', () => {
     expect(detail.treatments[0].estimatedTotalMinor).toBe(320000)
     expect(detail.treatments[0].teeth).toHaveLength(0)
     expect(detail.treatments[0].chargedMinor).toBe(320000)
-    expect(detail.treatments[0].paidMinor).toBe(50000)
-    expect(detail.treatments[0].balanceMinor).toBe(270000)
+    expect(detail.treatments[0].paidMinor).toBe(60000)
+    expect(detail.treatments[0].balanceMinor).toBe(260000)
     const treatmentPayment = detail.payments.find((payment) => payment.allocations.length > 0)
     expect(treatmentPayment?.allocations[0]).toMatchObject({
       treatmentId,

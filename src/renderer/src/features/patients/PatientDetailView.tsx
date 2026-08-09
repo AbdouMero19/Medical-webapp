@@ -31,6 +31,7 @@ import {
   formatDateTime,
   formatMoney
 } from '../../lib/format'
+import { treatmentReferenceLabel } from '../../lib/treatments'
 import { TreatmentPanel } from '../treatments/TreatmentPanel'
 import { GeneralPlan } from '../treatments/GeneralPlan'
 import { PatientForm } from './PatientForm'
@@ -43,12 +44,14 @@ export function PatientDetailView({
   patientId,
   initialTreatmentId = null,
   user,
+  onOpenPayments,
   onBack,
   onArchived
 }: {
   patientId: string
   initialTreatmentId?: string | null
   user: SessionUser
+  onOpenPayments: (patientNumber: string) => void
   onBack: () => void
   onArchived: () => void
 }) {
@@ -194,6 +197,10 @@ export function PatientDetailView({
             key={id}
             className={tab === id ? 'active' : ''}
             onClick={() => {
+              if (id === 'payments' && isDoctorRole(role)) {
+                onOpenPayments(patient.patientNumber)
+                return
+              }
               if (id === 'treatments') setFocusedTreatmentId(null)
               setTab(id)
             }}
@@ -361,9 +368,7 @@ export function PatientDetailView({
                         <div className="payment-allocation-chips">
                           {payment.allocations.map((allocation) => (
                             <span key={allocation.id}>
-                              {allocation.toothCode
-                                ? `Dent ${allocation.toothCode}`
-                                : `Traitement · ${allocation.treatmentTitle || 'Sans titre'}`} · {formatMoney(allocation.amountMinor)}
+                              {treatmentReferenceLabel(allocation.treatmentTitle, allocation.toothCode)} · {formatMoney(allocation.amountMinor)}
                             </span>
                           ))}
                         </div>

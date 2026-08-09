@@ -7,6 +7,7 @@ import {
   LockKeyhole,
   Settings,
   ShieldCheck,
+  SquarePen,
   UsersRound,
   WalletCards
 } from 'lucide-react'
@@ -14,6 +15,8 @@ import { useEffect, useState, type ReactNode } from 'react'
 import type { ClinicSettings, SessionUser } from '../../../../shared/types'
 import { ClinicBrand } from '../branding/ClinicBrand'
 import { roleLabel } from '../../lib/roles'
+import { OwnProfileModal } from '../../features/users/OwnProfileModal'
+import { useLanguage } from '../../i18n/LanguageProvider'
 
 export type PageId = 'dashboard' | 'appointments' | 'patients' | 'payments' | 'archive' | 'audit' | 'settings'
 
@@ -21,6 +24,7 @@ interface AppShellProps {
   page: PageId
   onNavigate: (page: PageId) => void
   onLock: () => void
+  onUserUpdated: (user: SessionUser) => void
   user: SessionUser
   clinic: ClinicSettings
   children: ReactNode
@@ -45,24 +49,28 @@ export function AppShell({
   page,
   onNavigate,
   onLock,
+  onUserUpdated,
   user,
   clinic,
   children
 }: AppShellProps) {
   const [now, setNow] = useState(() => new Date())
+  const [profileOpen, setProfileOpen] = useState(false)
+  const { language, setLanguage } = useLanguage()
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(new Date()), 30_000)
     return () => window.clearInterval(timer)
   }, [])
 
-  const dateLabel = new Intl.DateTimeFormat('fr-DZ', {
+  const locale = language === 'en' ? 'en-DZ' : 'fr-DZ'
+  const dateLabel = new Intl.DateTimeFormat(locale, {
     weekday: 'long',
     day: '2-digit',
     month: 'long',
     year: 'numeric'
   }).format(now)
-  const timeLabel = new Intl.DateTimeFormat('fr-DZ', {
+  const timeLabel = new Intl.DateTimeFormat(locale, {
     hour: '2-digit',
     minute: '2-digit',
     hour12: false
@@ -108,7 +116,11 @@ export function AppShell({
             <div className="user-card__identity">
               <strong>{user.displayName}</strong>
               <span>{roleLabel(user.role)}</span>
+              {user.phone && <small>{user.phone}</small>}
             </div>
+            <button className="icon-button icon-button--dark" onClick={() => setProfileOpen(true)} title="Modifier mes informations">
+              <SquarePen size={16} />
+            </button>
             <button className="icon-button icon-button--dark" onClick={onLock} title="Verrouiller">
               <LockKeyhole size={17} />
             </button>
@@ -123,6 +135,10 @@ export function AppShell({
             <div className="clinic-switcher clinic-switcher--fixed">{clinic.clinicName}</div>
           </div>
           <div className="topbar__meta">
+            <div className="language-switch" role="group" aria-label={language === 'fr' ? 'Choisir la langue' : 'Choose language'}>
+              <button type="button" className={language === 'fr' ? 'is-active' : ''} onClick={() => setLanguage('fr')}>FR</button>
+              <button type="button" className={language === 'en' ? 'is-active' : ''} onClick={() => setLanguage('en')}>EN</button>
+            </div>
             <div className="topbar__datetime">
               <Clock3 size={17} />
               <span><strong>{timeLabel}</strong><small>{dateLabel}</small></span>
@@ -135,6 +151,12 @@ export function AppShell({
         </header>
         <div className="workspace__content">{children}</div>
       </main>
+      <OwnProfileModal
+        open={profileOpen}
+        user={user}
+        onClose={() => setProfileOpen(false)}
+        onUpdated={onUserUpdated}
+      />
     </div>
   )
 }

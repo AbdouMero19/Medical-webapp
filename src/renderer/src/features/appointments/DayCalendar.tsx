@@ -1,9 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { format, isSameDay } from 'date-fns'
-import { fr } from 'date-fns/locale'
 import { Plus } from 'lucide-react'
 import type { Appointment, AppointmentStatus } from '../../../../shared/types'
-import { dateInputValue } from '../../lib/format'
+import { dateInputValue, getDateLocale } from '../../lib/format'
 import { CalendarAppointment } from './CalendarAppointment'
 
 const HOUR_HEIGHT = 64
@@ -88,7 +87,7 @@ export function DayCalendar({
       <div className="time-calendar__header" style={{ gridTemplateColumns: '56px minmax(280px, 1fr)' }}>
         <span className="time-calendar__timezone">Heure</span>
         <button className={today ? 'is-today' : ''}>
-          <span>{format(day, 'EEEE', { locale: fr })}</span>
+          <span>{format(day, 'EEEE', { locale: getDateLocale() })}</span>
           <strong>{format(day, 'd')}</strong>
           <small>{appointments.length} RDV</small>
         </button>

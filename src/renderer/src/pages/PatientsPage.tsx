@@ -23,11 +23,13 @@ const PAGE_SIZE = 12
 export function PatientsPage({
   user,
   initialPatientId = null,
-  initialTreatmentId = null
+  initialTreatmentId = null,
+  onOpenPayments
 }: {
   user: SessionUser
   initialPatientId?: string | null
   initialTreatmentId?: string | null
+  onOpenPayments: (patientNumber: string) => void
 }) {
   const notify = useToast()
   const [patients, setPatients] = useState<PatientSummary[]>([])
@@ -70,6 +72,7 @@ export function PatientsPage({
         patientId={selectedId}
         initialTreatmentId={selectedTreatmentId}
         user={user}
+        onOpenPayments={onOpenPayments}
         onBack={() => {
           setSelectedId(null)
           setSelectedTreatmentId(null)

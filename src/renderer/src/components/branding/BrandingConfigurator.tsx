@@ -2,7 +2,7 @@ import { ImagePlus, Palette, RotateCcw, Sparkles } from 'lucide-react'
 import { useRef, useState } from 'react'
 import type { BrandTheme } from '../../../../shared/types'
 import { DEFAULT_BRAND_THEME } from '../../../../shared/branding'
-import { brandThemeStyle, extractBrandTheme } from '../../lib/branding'
+import { brandThemeStyle, extractBrandTheme, resolveBrandTheme } from '../../lib/branding'
 import { Button } from '../ui/Button'
 import { useToast } from '../ui/Toast'
 import { ClinicBrand } from './ClinicBrand'
@@ -30,6 +30,8 @@ export function BrandingConfigurator({
   const previewTheme = value.logoDataUrl && value.useLogoColors && value.brandTheme
     ? value.brandTheme
     : DEFAULT_BRAND_THEME
+  const displayTheme = resolveBrandTheme(previewTheme)
+  const colorContrast = value.brandTheme?.colorContrast ?? 100
 
   const selectFile = (file: File | undefined) => {
     if (!file) return
@@ -94,14 +96,65 @@ export function BrandingConfigurator({
           <span className="branding-preview__active"><i /> Aperçu du menu</span>
         </div>
         <div className="branding-preview__content">
-          <small>Aperçu du thème</small>
-          <strong>{value.logoDataUrl ? clinicName || 'Votre cabinet' : 'Dentia Cabinet'}</strong>
-          <button type="button">Bouton principal</button>
+          <div className="branding-preview__header">
+            <span>
+              <small>Aperçu du thème</small>
+              <strong>{value.logoDataUrl ? clinicName || 'Votre cabinet' : 'Dentia Cabinet'}</strong>
+            </span>
+            <button type="button">Bouton principal</button>
+          </div>
+          <div className="branding-preview__fields">
+            <label>
+              <span>Champ de texte</span>
+              <input value="Nadia Bensalem" readOnly />
+              <small>Texte d’aide et information secondaire</small>
+            </label>
+            <label>
+              <span>Liste de sélection</span>
+              <select defaultValue="confirmed">
+                <option value="confirmed">Confirmé</option>
+              </select>
+            </label>
+            <label>
+              <span>Zone de notes</span>
+              <textarea placeholder="Observation clinique…" readOnly />
+            </label>
+            <label>
+              <span>Champ désactivé</span>
+              <input placeholder="Information non modifiable" disabled readOnly />
+            </label>
+          </div>
           <div className="branding-preview__swatches">
-            {[previewTheme.brand, previewTheme.brandDark, previewTheme.accent, previewTheme.brandSoft].map((color) => <i key={color} style={{ background: color }} />)}
+            {[displayTheme.brand, displayTheme.brandDark, displayTheme.accent, displayTheme.brandSoft].map((color) => <i key={color} style={{ background: color }} />)}
           </div>
         </div>
       </div>
+
+      {value.logoDataUrl && (
+        <label className={`branding-contrast ${value.useLogoColors ? '' : 'is-disabled'}`}>
+          <span className="branding-contrast__heading">
+            <span>
+              <strong>Contraste des couleurs</strong>
+              <small>Renforcez les couleurs de marque si certains textes ou éléments sont trop clairs.</small>
+            </span>
+            <output>{colorContrast}%</output>
+          </span>
+          <input
+            type="range"
+            aria-label="Contraste des couleurs"
+            min="75"
+            max="125"
+            step="1"
+            value={colorContrast}
+            disabled={!value.useLogoColors || !value.brandTheme}
+            onChange={(event) => value.brandTheme && onChange({
+              ...value,
+              brandTheme: { ...value.brandTheme, colorContrast: Number(event.target.value) }
+            })}
+          />
+          <span className="branding-contrast__scale"><small>Plus doux</small><small>Équilibré</small><small>Plus contrasté</small></span>
+        </label>
+      )}
 
       {value.logoDataUrl && (
         <div className="branding-color-choice" role="group" aria-label="Choix des couleurs de l’application">

@@ -14,21 +14,24 @@ import { Pagination } from '../components/ui/Pagination'
 import { useToast } from '../components/ui/Toast'
 import { errorMessage, unwrap } from '../lib/api'
 import { formatDate, formatMoney } from '../lib/format'
+import { treatmentReferenceLabel } from '../lib/treatments'
 
 const PAGE_SIZE = 15
 
 export function PaymentsPage({
   user,
-  onOpenPatient
+  onOpenPatient,
+  initialQuery = ''
 }: {
   user: SessionUser
   onOpenPatient: (patientId: string, treatmentId?: string | null) => void
+  initialQuery?: string
 }) {
   const notify = useToast()
   const [overview, setOverview] = useState<PaymentsOverview | null>(null)
   const [doctors, setDoctors] = useState<PublicUser[]>([])
   const [doctorId, setDoctorId] = useState(user.role === 'doctor' ? user.id : '')
-  const [query, setQuery] = useState('')
+  const [query, setQuery] = useState(initialQuery)
   const [page, setPage] = useState(1)
   const [loading, setLoading] = useState(true)
 
@@ -65,7 +68,10 @@ export function PaymentsPage({
       payment.doctorName,
       payment.createdByName,
       payment.note,
-      ...payment.allocations.map((allocation) => allocation.treatmentTitle || '')
+      ...payment.allocations.flatMap((allocation) => [
+        allocation.treatmentTitle || '',
+        allocation.toothCode || ''
+      ])
     ].some((value) => value.toLocaleLowerCase('fr').includes(term)))
   }, [overview?.payments, query])
   const visiblePayments = payments.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
@@ -158,7 +164,14 @@ export function PaymentsPage({
                     >
                       {payment.patientName}
                     </button>
-                    <small>{payment.patientNumber}</small>
+                    <button
+                      type="button"
+                      className="payment-history-patient-id"
+                      title="Filtrer les paiements avec cet identifiant patient"
+                      onClick={() => setQuery(payment.patientNumber)}
+                    >
+                      {payment.patientNumber}
+                    </button>
                   </span>
                   <span><strong>{payment.doctorName}</strong></span>
                   <span className="payment-history-treatments">
@@ -170,7 +183,7 @@ export function PaymentsPage({
                             className="payment-history-link"
                             onClick={() => onOpenPatient(payment.patientId, allocation.treatmentId)}
                           >
-                            {allocation.treatmentTitle || 'Traitement'}
+                            {treatmentReferenceLabel(allocation.treatmentTitle, allocation.toothCode)}
                           </button>
                         ) : <strong>Traitement</strong>}
                         {allocation.treatmentBalanceMinor !== null && allocation.treatmentBalanceMinor > 0 && (

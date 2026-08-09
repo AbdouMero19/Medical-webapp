@@ -1,9 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { addDays, format, isSameDay, parseISO } from 'date-fns'
-import { fr } from 'date-fns/locale'
 import { ChevronLeft, ChevronRight, Plus } from 'lucide-react'
 import type { Appointment, AppointmentStatus } from '../../../../shared/types'
-import { dateInputValue } from '../../lib/format'
+import { dateInputValue, getDateLocale } from '../../lib/format'
 import { AppointmentCard } from './AppointmentCard'
 
 export function WeekCalendar({
@@ -157,7 +156,7 @@ export function WeekCalendar({
                 onDoubleClick={() => onOpenDay(date)}
                 title="Double-cliquer pour ouvrir la journée"
               >
-                <span>{format(day, 'EEE', { locale: fr })}</span>
+                <span>{format(day, 'EEE', { locale: getDateLocale() })}</span>
                 <strong>{format(day, 'd')}</strong>
                 <small>{dayAppointments.length} RDV</small>
               </button>

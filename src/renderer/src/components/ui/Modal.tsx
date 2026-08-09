@@ -44,7 +44,7 @@ export function Modal({
             <h2>{title}</h2>
             {description && <p>{description}</p>}
           </div>
-          <button className="icon-button" onClick={onClose} aria-label="Fermer">
+          <button type="button" className="icon-button" onClick={onClose} aria-label="Fermer">
             <X size={19} />
           </button>
         </header>
