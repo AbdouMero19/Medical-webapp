@@ -465,11 +465,11 @@ export class ClinicDatabase {
     ]
     const clinicalFields: Array<[string, unknown]> = actor.role !== 'assistant'
       ? [
-          ['allergies', cleanText(input.allergies)],
-          ['chronic_conditions', cleanText(input.chronicConditions)],
-          ['medications', cleanText(input.medications)],
-          ['medical_notes', cleanText(input.medicalNotes)]
-        ]
+        ['allergies', cleanText(input.allergies)],
+        ['chronic_conditions', cleanText(input.chronicConditions)],
+        ['medications', cleanText(input.medications)],
+        ['medical_notes', cleanText(input.medicalNotes)]
+      ]
       : []
     const fields = [...commonFields, ...clinicalFields]
 
@@ -750,7 +750,7 @@ export class ClinicDatabase {
     const db = this.requireDb()
     const id = input.id || randomUUID()
     const existing = input.id
-        ? db.prepare(`
+      ? db.prepare(`
           SELECT id, doctor_id, scope, procedure_id, procedure_name, planned_price_minor
           FROM treatments
           WHERE id = ? AND deleted_at IS NULL
@@ -805,14 +805,14 @@ export class ClinicDatabase {
         : null
       const financialPlanChanged = input.scope === 'all'
         ? existing.scope !== 'all'
-          || existing.procedure_id !== (input.procedureId || null)
-          || existing.procedure_name !== cleanText(input.procedureName)
-          || Number(existing.planned_price_minor) !== Math.max(0, Math.round(input.plannedPriceMinor || 0))
+        || existing.procedure_id !== (input.procedureId || null)
+        || existing.procedure_name !== cleanText(input.procedureName)
+        || Number(existing.planned_price_minor) !== Math.max(0, Math.round(input.plannedPriceMinor || 0))
         : existing.scope !== 'selected'
-          || currentTooth?.tooth_code !== input.teeth[0]?.toothCode
-          || currentTooth?.procedure_id !== (input.teeth[0]?.procedureId || null)
-          || currentTooth?.procedure_name !== cleanText(input.teeth[0]?.procedureName)
-          || Number(currentTooth?.planned_price_minor || 0) !== Math.max(0, Math.round(input.teeth[0]?.plannedPriceMinor || 0))
+        || currentTooth?.tooth_code !== input.teeth[0]?.toothCode
+        || currentTooth?.procedure_id !== (input.teeth[0]?.procedureId || null)
+        || currentTooth?.procedure_name !== cleanText(input.teeth[0]?.procedureName)
+        || Number(currentTooth?.planned_price_minor || 0) !== Math.max(0, Math.round(input.teeth[0]?.plannedPriceMinor || 0))
       if (financialPlanChanged) {
         throw new Error('L’acte, la dent et le prix ne peuvent plus être modifiés après un avancement ou un paiement.')
       }
@@ -1748,6 +1748,17 @@ export class ClinicDatabase {
           WHERE tt.treatment_id = t.id
           ORDER BY tt.id LIMIT 1
         )) AS display_tooth_code,
+        CASE WHEN t.id IS NULL THEN NULL ELSE COALESCE((
+          SELECT SUM(c.amount_minor)
+          FROM charges c
+          WHERE c.treatment_id = t.id AND c.voided_at IS NULL
+        ), 0) END AS treatment_price_minor,
+        CASE WHEN t.id IS NULL THEN NULL ELSE COALESCE((
+          SELECT SUM(other.amount_minor)
+          FROM payment_allocations other
+          JOIN payments paid ON paid.id = other.payment_id
+          WHERE other.treatment_id = t.id AND paid.voided_at IS NULL
+        ), 0) END AS treatment_paid_total_minor,
         CASE WHEN t.id IS NULL THEN NULL ELSE MAX(0,
           COALESCE((
             SELECT SUM(c.amount_minor)
@@ -1792,6 +1803,12 @@ export class ClinicDatabase {
           treatmentTitle: allocation.treatment_title || null,
           toothCode: allocation.display_tooth_code || null,
           amountMinor: Number(allocation.amount_minor),
+          treatmentPriceMinor: allocation.treatment_price_minor === null
+            ? null
+            : Number(allocation.treatment_price_minor),
+          treatmentPaidTotalMinor: allocation.treatment_paid_total_minor === null
+            ? null
+            : Number(allocation.treatment_paid_total_minor),
           treatmentBalanceMinor: allocation.treatment_balance_minor === null
             ? null
             : Number(allocation.treatment_balance_minor)

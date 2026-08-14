@@ -174,6 +174,8 @@ export interface PaymentAllocation {
   treatmentTitle: string | null
   toothCode: string | null
   amountMinor: number
+  treatmentPriceMinor: number | null
+  treatmentPaidTotalMinor: number | null
   treatmentBalanceMinor: number | null
 }
 
