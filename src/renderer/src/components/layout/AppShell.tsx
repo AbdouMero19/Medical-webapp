@@ -1,5 +1,6 @@
 import {
   Archive,
+  ArrowLeft,
   CalendarDays,
   Clock3,
   ClipboardList,
@@ -23,6 +24,8 @@ export type PageId = 'dashboard' | 'appointments' | 'patients' | 'payments' | 'a
 interface AppShellProps {
   page: PageId
   onNavigate: (page: PageId) => void
+  canGoBack: boolean
+  onGoBack: () => void
   onLock: () => void
   onUserUpdated: (user: SessionUser) => void
   user: SessionUser
@@ -35,12 +38,11 @@ const primaryNavigation: Array<{
   label: string
   icon: typeof LayoutDashboard
   chiefOnly?: boolean
-  clinicalOnly?: boolean
 }> = [
   { id: 'dashboard', label: 'Vue d’ensemble', icon: LayoutDashboard },
   { id: 'appointments', label: 'Calendrier', icon: CalendarDays },
   { id: 'patients', label: 'Patients', icon: UsersRound },
-  { id: 'payments', label: 'Paiements', icon: WalletCards, clinicalOnly: true },
+  { id: 'payments', label: 'Paiements', icon: WalletCards },
   { id: 'archive', label: 'Archives', icon: Archive, chiefOnly: true },
   { id: 'audit', label: 'Journal d’activité', icon: ShieldCheck }
 ]
@@ -48,6 +50,8 @@ const primaryNavigation: Array<{
 export function AppShell({
   page,
   onNavigate,
+  canGoBack,
+  onGoBack,
   onLock,
   onUserUpdated,
   user,
@@ -86,7 +90,6 @@ export function AppShell({
           {primaryNavigation
             .filter((item) => {
               if (item.chiefOnly) return user.role === 'chief_doctor'
-              if (item.clinicalOnly) return user.role !== 'assistant'
               return true
             })
             .map((item) => (
@@ -114,25 +117,34 @@ export function AppShell({
           <div className="user-card">
             <div className="avatar">{user.displayName.slice(0, 2).toUpperCase()}</div>
             <div className="user-card__identity">
-              <strong>{user.displayName}</strong>
+              <strong title={user.displayName}>{user.displayName}</strong>
               <span>{roleLabel(user.role)}</span>
-              {user.phone && <small>{user.phone}</small>}
+              {user.phone && <small title={user.phone}>{user.phone}</small>}
             </div>
-            <button className="icon-button icon-button--dark" onClick={() => setProfileOpen(true)} title="Modifier mes informations">
-              <SquarePen size={16} />
-            </button>
-            <button className="icon-button icon-button--dark" onClick={onLock} title="Verrouiller">
-              <LockKeyhole size={17} />
-            </button>
+            <div className="user-card__actions">
+              <button className="icon-button icon-button--dark" onClick={() => setProfileOpen(true)} title="Modifier mes informations">
+                <SquarePen size={15} />
+              </button>
+              <button className="icon-button icon-button--dark" onClick={onLock} title="Verrouiller">
+                <LockKeyhole size={16} />
+              </button>
+            </div>
           </div>
         </div>
       </aside>
 
       <main className="workspace">
         <header className="topbar">
-          <div>
-            <span className="topbar__eyebrow">Cabinet actuel</span>
-            <div className="clinic-switcher clinic-switcher--fixed">{clinic.clinicName}</div>
+          <div className="topbar__context">
+            {canGoBack && (
+              <button type="button" className="topbar__return" onClick={onGoBack}>
+                <ArrowLeft size={17} /> Retour
+              </button>
+            )}
+            <div>
+              <span className="topbar__eyebrow">Cabinet actuel</span>
+              <div className="clinic-switcher clinic-switcher--fixed">{clinic.clinicName}</div>
+            </div>
           </div>
           <div className="topbar__meta">
             <div className="language-switch" role="group" aria-label={language === 'fr' ? 'Choisir la langue' : 'Choose language'}>

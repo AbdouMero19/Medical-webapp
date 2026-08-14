@@ -24,6 +24,11 @@ async function launch() {
   const page = await app.firstWindow()
   page.on('pageerror', (error) => console.error('Renderer error:', error))
   await page.waitForLoadState('domcontentloaded')
+  const language = await page.evaluate(() => window.localStorage.getItem('dentia-ui-language'))
+  if (language !== 'fr') {
+    await page.evaluate(() => window.localStorage.setItem('dentia-ui-language', 'fr'))
+    await page.reload({ waitUntil: 'domcontentloaded' })
+  }
   return page
 }
 
@@ -100,7 +105,7 @@ try {
   await page.getByLabel('Téléphone').fill('0770 11 22 33')
   await page.getByRole('button', { name: 'Enregistrer', exact: true }).click()
   await page.getByText('Vos informations ont été mises à jour.').waitFor()
-  await page.locator('.user-card').getByText('0770 11 22 33', { exact: true }).waitFor()
+  await page.locator('.user-card').getByText('0770112233', { exact: true }).waitFor()
   await page.locator('.clinic-brand--sidebar img[alt="Logo Cabinet Dentaire El Amal"]').waitFor()
   await page.getByText('Cabinet Dentaire El Amal', { exact: true }).first().waitFor()
   const initialBranding = await page.evaluate(async () => {
@@ -563,13 +568,28 @@ try {
   }
   await page.locator('.sidebar').getByRole('button', { name: 'Paiements', exact: true }).click()
   await page.getByRole('heading', { name: 'Paiements', exact: true }).waitFor()
-  await page.locator('.payments-summary-card--paid').getByText('Total payé', { exact: true }).waitFor()
+  await page.locator('.payments-toolbar .search-box').waitFor()
   let paymentHistoryRow = page.locator('.payment-history-row').filter({ hasText: 'Nadia Bensalem' })
   await paymentHistoryRow.getByText(/^À solder/).waitFor()
   await paymentHistoryRow.getByRole('button', { name: 'P-00001', exact: true }).click()
   if (await page.locator('.payments-toolbar .search-box input').inputValue() !== 'P-00001') {
     throw new Error('Clicking the patient ID did not filter the payment history by that ID.')
   }
+  await page.locator('.payments-clear-search').click()
+  if (await page.locator('.payments-toolbar .search-box input').inputValue() !== '') {
+    throw new Error('Clear button did not clear the search box.')
+  }
+  const sampleDateBtn = page.locator('.payment-history-row .payment-history-date').first()
+  await sampleDateBtn.click()
+  const activeDateVal = await page.locator('.payments-date-filter input').inputValue()
+  if (!activeDateVal) {
+    throw new Error('Clicking date on payment row did not filter by date.')
+  }
+  await page.locator('.payments-clear-search').click()
+  if (await page.locator('.payments-date-filter input').inputValue() !== '') {
+    throw new Error('Clear button did not reset the date filter.')
+  }
+  await paymentHistoryRow.getByRole('button', { name: 'P-00001', exact: true }).click()
   await paymentHistoryRow.getByRole('button', { name: 'Nadia Bensalem', exact: true }).click()
   await page.getByRole('heading', { name: 'Nadia Bensalem', exact: true }).waitFor()
   await page.locator('.detail-tabs').getByRole('button', { name: 'Paiements', exact: true }).click()
@@ -715,10 +735,10 @@ try {
   await shortcutForm.waitFor({ state: 'hidden' })
   await page.getByRole('button', { name: 'Jour', exact: true }).click()
   await page.locator('.time-calendar__loading').waitFor({ state: 'hidden' })
-  await page.locator('.time-calendar__scroll').evaluate((scroller) => { scroller.scrollTop = 12 * 64 })
+  await page.locator('.time-calendar__scroll').evaluate((scroller) => { scroller.scrollTop = 12 * 88 })
   const dailySlotBox = await page.locator('.time-calendar__day').boundingBox()
   if (!dailySlotBox) throw new Error('The daily calendar slot area is not visible.')
-  await page.mouse.move(dailySlotBox.x + 120, dailySlotBox.y + (13 * 64) + 24)
+  await page.mouse.move(dailySlotBox.x + 120, dailySlotBox.y + (13 * 88) + 33)
   await page.waitForTimeout(100)
   const hoverPreviewText = await page.locator('.time-calendar__hover-target').allTextContents()
   if (!hoverPreviewText.some((text) => text.includes('13:15'))) {
@@ -730,7 +750,7 @@ try {
     slot.dispatchEvent(new MouseEvent('click', {
       bubbles: true,
       clientX: rect.left + 120,
-      clientY: rect.top + (13 * 64) + 24
+      clientY: rect.top + (13 * 88) + 33
     }))
   })
   await shortcutForm.waitFor()
@@ -1136,11 +1156,11 @@ try {
   await page.getByLabel('Nom').selectOption({ label: 'Assistante Test · Assistant(e)' })
   await page.getByLabel('Mot de passe').fill('1234')
   await page.getByRole('button', { name: 'Ouvrir la session' }).click()
-  if (await page.getByRole('button', { name: 'Paiements', exact: true }).count()) {
-    throw new Error('The payments menu is visible to an assistant.')
+  if (!(await page.getByRole('button', { name: 'Paiements', exact: true }).count())) {
+    throw new Error('The payments menu is not visible to an assistant.')
   }
   const assistantPaymentHistory = await page.evaluate(() => window.clinic.getPaymentHistory())
-  if (assistantPaymentHistory.ok) throw new Error('An assistant accessed the payment history API.')
+  if (!assistantPaymentHistory.ok) throw new Error('An assistant could not access the payment history API.')
   const pickerTreatmentName = await page.evaluate(async ({ patientId, doctorId }) => {
     const procedures = await window.clinic.listProcedures()
     if (!procedures.ok || !procedures.data[0]) throw new Error('No procedure available for picker treatment.')

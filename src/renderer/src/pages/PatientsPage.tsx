@@ -24,12 +24,18 @@ export function PatientsPage({
   user,
   initialPatientId = null,
   initialTreatmentId = null,
-  onOpenPayments
+  onOpenPayments,
+  onOpenAppointments,
+  canGoBack,
+  onGoBack
 }: {
   user: SessionUser
   initialPatientId?: string | null
   initialTreatmentId?: string | null
   onOpenPayments: (patientNumber: string) => void
+  onOpenAppointments: (patientId: string) => void
+  canGoBack?: boolean
+  onGoBack?: () => void
 }) {
   const notify = useToast()
   const [patients, setPatients] = useState<PatientSummary[]>([])
@@ -73,10 +79,15 @@ export function PatientsPage({
         initialTreatmentId={selectedTreatmentId}
         user={user}
         onOpenPayments={onOpenPayments}
+        onOpenAppointments={onOpenAppointments}
         onBack={() => {
-          setSelectedId(null)
-          setSelectedTreatmentId(null)
-          void load()
+          if (canGoBack && onGoBack) {
+            onGoBack()
+          } else {
+            setSelectedId(null)
+            setSelectedTreatmentId(null)
+            void load()
+          }
         }}
         onArchived={() => {
           setSelectedId(null)

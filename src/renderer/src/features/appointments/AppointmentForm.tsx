@@ -13,6 +13,7 @@ import { Modal } from '../../components/ui/Modal'
 import { useToast } from '../../components/ui/Toast'
 import { errorMessage, unwrap } from '../../lib/api'
 import { dateTimeInputValue } from '../../lib/format'
+import { normalizePhoneInput } from '../../lib/phone'
 
 type PatientMode = 'registered' | 'without_record'
 type StartPart = 'date' | 'hour' | 'minute'
@@ -40,7 +41,7 @@ function normalizeSearch(value: string): string {
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLocaleLowerCase('fr')
-    .trim()
+    .replace(/\s+/g, '')
 }
 
 function patientSearchLabel(patient: PatientSummary): string {
@@ -55,6 +56,7 @@ export function AppointmentForm({
   initialDate,
   initialStartAt,
   initialDoctorId,
+  initialPatientId,
   user
 }: {
   open: boolean
@@ -64,6 +66,7 @@ export function AppointmentForm({
   initialDate?: string
   initialStartAt?: string
   initialDoctorId?: string
+  initialPatientId?: string
   user: SessionUser
 }) {
   const notify = useToast()
@@ -96,7 +99,9 @@ export function AppointmentForm({
         setPatients(result.data)
         const linkedPatient = appointment?.patientId
           ? result.data.find((patient) => patient.id === appointment.patientId)
-          : null
+          : initialPatientId
+            ? result.data.find((patient) => patient.id === initialPatientId)
+            : null
         if (linkedPatient) setPatientSearch(patientSearchLabel(linkedPatient))
       }
     })
@@ -129,7 +134,7 @@ export function AppointmentForm({
       setPatientSearch('')
       setPatientSearchOpen(false)
       setForm({
-        patientId: null,
+        patientId: initialPatientId || null,
         doctorId: defaultDoctorId,
         guestFirstName: '',
         guestLastName: '',
@@ -141,7 +146,7 @@ export function AppointmentForm({
         notes: ''
       })
     }
-  }, [open, appointment, defaultDoctorId, initialDate, initialStartAt, user])
+  }, [open, appointment, defaultDoctorId, initialDate, initialPatientId, initialStartAt, user])
 
   const update = <K extends keyof AppointmentInput>(key: K, value: AppointmentInput[K]) => {
     setForm((current) => ({ ...current, [key]: value }))
@@ -328,7 +333,7 @@ export function AppointmentForm({
               <Input
                 type="tel"
                 value={form.guestPhone || ''}
-                onChange={(event) => update('guestPhone', event.target.value)}
+                onChange={(event) => update('guestPhone', normalizePhoneInput(event.target.value))}
                 placeholder="Ex. 0550 00 00 00"
                 required
               />

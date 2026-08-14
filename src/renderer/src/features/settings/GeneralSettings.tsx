@@ -5,6 +5,7 @@ import { Button } from '../../components/ui/Button'
 import { Field, Input } from '../../components/ui/FormField'
 import { useToast } from '../../components/ui/Toast'
 import { errorMessage, unwrap } from '../../lib/api'
+import { normalizePhoneInput } from '../../lib/phone'
 
 export function GeneralSettings({ onUpdated }: { onUpdated: () => void }) {
   const notify = useToast()
@@ -64,7 +65,7 @@ export function GeneralSettings({ onUpdated }: { onUpdated: () => void }) {
         <Field label="Téléphone">
           <Input
             value={form.phone}
-            onChange={(event) => setForm({ ...form, phone: event.target.value })}
+            onChange={(event) => setForm({ ...form, phone: normalizePhoneInput(event.target.value) })}
           />
         </Field>
         <Field label="Devise">

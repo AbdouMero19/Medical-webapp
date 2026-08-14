@@ -17,6 +17,10 @@ import {
   type PatientSummary,
   type Payment,
   type PaymentsOverview,
+  type DoctorPaymentStat,
+  type PaymentPeriodStats,
+  type PaymentStatsOverview,
+  type PaymentTrendPoint,
   type OdontogramEffect,
   type Procedure,
   type Role,
@@ -61,6 +65,10 @@ function localDateIso(date = new Date()): string {
 
 function cleanText(value: unknown): string {
   return typeof value === 'string' ? value.trim() : ''
+}
+
+function cleanPhone(value: unknown): string {
+  return cleanText(value).replace(/\s+/g, '')
 }
 
 function nullableText(value: unknown): string | null {
@@ -179,7 +187,7 @@ export class ClinicDatabase {
       `).run(
         cleanText(input.clinicName) || DEFAULT_CLINIC_NAME,
         cleanText(input.doctorName),
-        cleanText(input.phone),
+        cleanPhone(input.phone),
         cleanText(input.address),
         input.logoDataUrl || null,
         input.useLogoColors ? 1 : 0,
@@ -290,6 +298,7 @@ export class ClinicDatabase {
     const values = entries.map(([key, value]) => {
       if (key === 'useLogoColors') return value ? 1 : 0
       if (key === 'brandTheme') return value ? JSON.stringify(value) : null
+      if (key === 'phone') return cleanPhone(value)
       return value ?? null
     })
     this.requireDb().prepare(`
@@ -321,6 +330,7 @@ export class ClinicDatabase {
 
   listPatients(query = '', archived = false, actor: SessionUser): PatientSummary[] {
     const term = `%${query.trim()}%`
+    const phoneTerm = `%${cleanPhone(query)}%`
     const doctorId = actor.role === 'doctor' ? actor.id : null
     const rows = this.requireDb().prepare(`
       SELECT
@@ -386,7 +396,7 @@ export class ClinicDatabase {
       term,
       term,
       term,
-      term,
+      phoneTerm,
       term,
       term
     ) as Row[]
@@ -418,7 +428,7 @@ export class ClinicDatabase {
       patientNumber,
       cleanText(input.firstName),
       cleanText(input.lastName),
-      cleanText(input.phone),
+      cleanPhone(input.phone),
       cleanText(input.email),
       nullableText(input.dateOfBirth),
       nullableText(input.gender),
@@ -445,7 +455,7 @@ export class ClinicDatabase {
     const commonFields: Array<[string, unknown]> = [
       ['first_name', cleanText(input.firstName)],
       ['last_name', cleanText(input.lastName)],
-      ['phone', cleanText(input.phone)],
+      ['phone', cleanPhone(input.phone)],
       ['email', cleanText(input.email)],
       ['date_of_birth', nullableText(input.dateOfBirth)],
       ['gender', nullableText(input.gender)],
@@ -581,11 +591,9 @@ export class ClinicDatabase {
     actor: SessionUser,
     requestedDoctorId?: string | null
   ): Appointment[] {
-    const doctorId = actor.role === 'doctor'
-      ? actor.id
-      : requestedDoctorId
-        ? this.resolveDoctor(actor, requestedDoctorId)
-        : null
+    const doctorId = requestedDoctorId !== undefined
+      ? (requestedDoctorId ? this.resolveDoctor(actor, requestedDoctorId) : null)
+      : (actor.role === 'doctor' ? actor.id : null)
     const rows = this.requireDb().prepare(`
       SELECT
         a.*,
@@ -619,7 +627,7 @@ export class ClinicDatabase {
     const legacyNameParts = cleanText(input.guestName).split(/\s+/).filter(Boolean)
     const guestFirstName = cleanText(input.guestFirstName) || legacyNameParts[0] || ''
     const guestLastName = cleanText(input.guestLastName) || legacyNameParts.slice(1).join(' ')
-    const guestPhone = cleanText(input.guestPhone)
+    const guestPhone = cleanPhone(input.guestPhone)
     if (!patientId && (!guestFirstName || !guestLastName || (!existing && !guestPhone))) {
       throw new Error('Indiquez le prénom, le nom et le téléphone du patient.')
     }
@@ -1678,9 +1686,6 @@ export class ClinicDatabase {
   }
 
   getPaymentHistory(actor: SessionUser, requestedDoctorId?: string | null): PaymentsOverview {
-    if (!['chief_doctor', 'doctor'].includes(actor.role)) {
-      throw new Error('Accès réservé aux docteurs.')
-    }
     const db = this.requireDb()
     const doctorId = actor.role === 'doctor' ? actor.id : requestedDoctorId || null
     if (doctorId) {
@@ -1792,6 +1797,227 @@ export class ClinicDatabase {
             : Number(allocation.treatment_balance_minor)
         }))
       }))
+    }
+  }
+
+  getPaymentStats(
+    actor: SessionUser,
+    requestedDoctorId?: string | null,
+    requestedDate?: string | null
+  ): PaymentStatsOverview {
+    if (actor.role !== 'chief_doctor' && actor.role !== 'doctor') {
+      throw new Error('Les statistiques financières sont réservées aux docteurs.')
+    }
+    const db = this.requireDb()
+    const doctorId = actor.role === 'doctor' ? actor.id : (requestedDoctorId || null)
+
+    const baseDate = requestedDate ? new Date(`${requestedDate.slice(0, 10)}T12:00:00`) : new Date()
+    const formatDateKey = (d: Date) => {
+      const year = d.getFullYear()
+      const month = String(d.getMonth() + 1).padStart(2, '0')
+      const day = String(d.getDate()).padStart(2, '0')
+      return `${year}-${month}-${day}`
+    }
+    const getSunday = (d: Date) => {
+      const date = new Date(d)
+      const day = date.getDay()
+      const diff = date.getDate() - day
+      return new Date(date.setDate(diff))
+    }
+    const addDaysToDate = (d: Date, days: number) => {
+      const date = new Date(d)
+      date.setDate(date.getDate() + days)
+      return date
+    }
+
+    const selectedDayStr = formatDateKey(baseDate)
+    const sunday = getSunday(baseDate)
+    const saturday = addDaysToDate(sunday, 6)
+    const weekStartStr = formatDateKey(sunday)
+    const weekEndStr = formatDateKey(saturday)
+
+    const monthPrefix = selectedDayStr.slice(0, 7)
+    const monthStartStr = `${monthPrefix}-01`
+    const lastDayOfMonth = new Date(baseDate.getFullYear(), baseDate.getMonth() + 1, 0).getDate()
+    const monthEndStr = `${monthPrefix}-${String(lastDayOfMonth).padStart(2, '0')}`
+
+    const yearPrefix = selectedDayStr.slice(0, 4)
+    const yearStartStr = `${yearPrefix}-01-01`
+    const yearEndStr = `${yearPrefix}-12-31`
+
+    const getStatsForRange = (
+      period: 'day' | 'week' | 'month' | 'year' | 'all',
+      startDate: string,
+      endDate: string
+    ): PaymentPeriodStats => {
+      const isAll = period === 'all'
+
+      const summary = db.prepare(`
+        SELECT
+          COALESCE(SUM(p.amount_minor), 0) AS total_paid,
+          COUNT(p.id) AS count,
+          COALESCE(MAX(p.amount_minor), 0) AS max_paid,
+          COUNT(DISTINCT p.patient_id) AS distinct_patients
+        FROM payments p
+        WHERE p.voided_at IS NULL
+          AND (? IS NULL OR p.doctor_id = ?)
+          ${isAll ? '' : 'AND SUBSTR(p.paid_at, 1, 10) >= ? AND SUBSTR(p.paid_at, 1, 10) <= ?'}
+      `).get(
+        ...(isAll ? [doctorId, doctorId] : [doctorId, doctorId, startDate, endDate])
+      ) as Row
+
+      const totalPaidMinor = Number(summary.total_paid || 0)
+      const paymentCount = Number(summary.count || 0)
+      const averagePaymentMinor = paymentCount > 0 ? Math.round(totalPaidMinor / paymentCount) : 0
+      const maxPaymentMinor = Number(summary.max_paid || 0)
+      const distinctPatientCount = Number(summary.distinct_patients || 0)
+
+      const docRows = db.prepare(`
+        SELECT
+          d.id AS doctor_id,
+          d.display_name AS doctor_name,
+          COALESCE(SUM(p.amount_minor), 0) AS total_paid,
+          COUNT(p.id) AS count
+        FROM users d
+        LEFT JOIN payments p ON p.doctor_id = d.id
+          AND p.voided_at IS NULL
+          ${isAll ? '' : 'AND SUBSTR(p.paid_at, 1, 10) >= ? AND SUBSTR(p.paid_at, 1, 10) <= ?'}
+        WHERE d.role IN ('chief_doctor', 'doctor') AND d.is_active = 1
+          AND (? IS NULL OR d.id = ?)
+        GROUP BY d.id, d.display_name
+        ORDER BY total_paid DESC
+      `).all(
+        ...(isAll ? [doctorId, doctorId] : [startDate, endDate, doctorId, doctorId])
+      ) as Row[]
+
+      const doctorBreakdown = docRows.map((r) => {
+        const docTotal = Number(r.total_paid || 0)
+        return {
+          doctorId: String(r.doctor_id),
+          doctorName: String(r.doctor_name),
+          totalPaidMinor: docTotal,
+          paymentCount: Number(r.count || 0),
+          percentage: totalPaidMinor > 0 ? Math.round((docTotal / totalPaidMinor) * 100) : 0
+        }
+      })
+
+      const trend: PaymentTrendPoint[] = []
+      const dayNames = ['Dim', 'Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam']
+      const monthNames = ['Jan', 'Fév', 'Mar', 'Avr', 'Mai', 'Juin', 'Juil', 'Août', 'Sep', 'Oct', 'Nov', 'Déc']
+
+      if (period === 'day') {
+        const row = db.prepare(`
+          SELECT COALESCE(SUM(amount_minor), 0) AS total, COUNT(id) AS count
+          FROM payments
+          WHERE voided_at IS NULL AND (? IS NULL OR doctor_id = ?) AND SUBSTR(paid_at, 1, 10) = ?
+        `).get(doctorId, doctorId, selectedDayStr) as Row
+        trend.push({
+          label: `${dayNames[baseDate.getDay()]} ${baseDate.getDate()}`,
+          dateKey: selectedDayStr,
+          totalPaidMinor: Number(row.total || 0),
+          paymentCount: Number(row.count || 0)
+        })
+      } else if (period === 'week') {
+        for (let i = 0; i < 7; i++) {
+          const d = addDaysToDate(sunday, i)
+          const dStr = formatDateKey(d)
+          const row = db.prepare(`
+            SELECT COALESCE(SUM(amount_minor), 0) AS total, COUNT(id) AS count
+            FROM payments
+            WHERE voided_at IS NULL AND (? IS NULL OR doctor_id = ?) AND SUBSTR(paid_at, 1, 10) = ?
+          `).get(doctorId, doctorId, dStr) as Row
+          trend.push({
+            label: `${dayNames[d.getDay()]} ${d.getDate()}`,
+            dateKey: dStr,
+            totalPaidMinor: Number(row.total || 0),
+            paymentCount: Number(row.count || 0)
+          })
+        }
+      } else if (period === 'month') {
+        const totalMonthDays = lastDayOfMonth
+        const weekSlices = [
+          { start: 1, end: Math.min(7, totalMonthDays), label: `01-${String(Math.min(7, totalMonthDays)).padStart(2, '0')}` },
+          { start: 8, end: Math.min(14, totalMonthDays), label: `08-${String(Math.min(14, totalMonthDays)).padStart(2, '0')}` },
+          { start: 15, end: Math.min(21, totalMonthDays), label: `15-${String(Math.min(21, totalMonthDays)).padStart(2, '0')}` },
+          { start: 22, end: Math.min(28, totalMonthDays), label: `22-${String(Math.min(28, totalMonthDays)).padStart(2, '0')}` }
+        ]
+        if (totalMonthDays > 28) {
+          weekSlices.push({ start: 29, end: totalMonthDays, label: `29-${totalMonthDays}` })
+        }
+        for (let w = 0; w < weekSlices.length; w++) {
+          const slice = weekSlices[w]
+          const wStart = `${monthPrefix}-${String(slice.start).padStart(2, '0')}`
+          const wEnd = `${monthPrefix}-${String(slice.end).padStart(2, '0')}`
+          const row = db.prepare(`
+            SELECT COALESCE(SUM(amount_minor), 0) AS total, COUNT(id) AS count
+            FROM payments
+            WHERE voided_at IS NULL AND (? IS NULL OR doctor_id = ?)
+              AND SUBSTR(paid_at, 1, 10) >= ? AND SUBSTR(paid_at, 1, 10) <= ?
+          `).get(doctorId, doctorId, wStart, wEnd) as Row
+          trend.push({
+            label: `Sem. ${w + 1} (${slice.label})`,
+            dateKey: wStart,
+            totalPaidMinor: Number(row.total || 0),
+            paymentCount: Number(row.count || 0)
+          })
+        }
+      } else if (period === 'year') {
+        const yr = baseDate.getFullYear()
+        for (let m = 0; m < 12; m++) {
+          const mStr = `${yr}-${String(m + 1).padStart(2, '0')}`
+          const row = db.prepare(`
+            SELECT COALESCE(SUM(amount_minor), 0) AS total, COUNT(id) AS count
+            FROM payments
+            WHERE voided_at IS NULL AND (? IS NULL OR doctor_id = ?)
+              AND SUBSTR(paid_at, 1, 7) = ?
+          `).get(doctorId, doctorId, mStr) as Row
+          trend.push({
+            label: monthNames[m],
+            dateKey: `${mStr}-01`,
+            totalPaidMinor: Number(row.total || 0),
+            paymentCount: Number(row.count || 0)
+          })
+        }
+      } else {
+        const currentYear = new Date().getFullYear()
+        for (let y = currentYear - 4; y <= currentYear; y++) {
+          const yStr = String(y)
+          const row = db.prepare(`
+            SELECT COALESCE(SUM(amount_minor), 0) AS total, COUNT(id) AS count
+            FROM payments
+            WHERE voided_at IS NULL AND (? IS NULL OR doctor_id = ?)
+              AND SUBSTR(paid_at, 1, 4) = ?
+          `).get(doctorId, doctorId, yStr) as Row
+          trend.push({
+            label: yStr,
+            dateKey: `${yStr}-01-01`,
+            totalPaidMinor: Number(row.total || 0),
+            paymentCount: Number(row.count || 0)
+          })
+        }
+      }
+
+      return {
+        period,
+        startDate,
+        endDate,
+        totalPaidMinor,
+        paymentCount,
+        averagePaymentMinor,
+        maxPaymentMinor,
+        distinctPatientCount,
+        doctorBreakdown,
+        trend
+      }
+    }
+
+    return {
+      day: getStatsForRange('day', selectedDayStr, selectedDayStr),
+      week: getStatsForRange('week', weekStartStr, weekEndStr),
+      month: getStatsForRange('month', monthStartStr, monthEndStr),
+      year: getStatsForRange('year', yearStartStr, yearEndStr),
+      all: getStatsForRange('all', yearStartStr, yearEndStr),
+      generatedAt: nowIso()
     }
   }
 
@@ -1929,7 +2155,7 @@ export class ClinicDatabase {
       id,
       id,
       displayName,
-      cleanText(input.phone),
+      cleanPhone(input.phone),
       input.role,
       hashPassword(input.password),
       timestamp,
@@ -1947,7 +2173,7 @@ export class ClinicDatabase {
     input: { displayName: string; phone: string }
   ): SessionUser {
     const displayName = cleanText(input.displayName)
-    const phone = cleanText(input.phone)
+    const phone = cleanPhone(input.phone)
     const existing = this.requireDb().prepare(`
       SELECT id FROM users
       WHERE display_name = ? COLLATE NOCASE AND id <> ?
@@ -2516,9 +2742,7 @@ export class ClinicDatabase {
   }
 
   private resolveDoctor(actor: SessionUser, requestedDoctorId?: string): string {
-    const doctorId = actor.role === 'doctor'
-      ? actor.id
-      : requestedDoctorId || (actor.role === 'chief_doctor' ? actor.id : '')
+    const doctorId = requestedDoctorId || ((actor.role === 'doctor' || actor.role === 'chief_doctor') ? actor.id : '')
     if (!doctorId) throw new Error('Sélectionnez le docteur concerné.')
     const doctor = this.requireDb().prepare(`
       SELECT id FROM users
@@ -3231,12 +3455,21 @@ export class ClinicDatabase {
       CREATE INDEX IF NOT EXISTS idx_payments_doctor ON payments(doctor_id);
     `)
 
+    db.exec(`
+      UPDATE clinic_settings SET phone = REPLACE(REPLACE(REPLACE(REPLACE(phone, ' ', ''), char(9), ''), char(10), ''), char(13), '');
+      UPDATE patients SET phone = REPLACE(REPLACE(REPLACE(REPLACE(phone, ' ', ''), char(9), ''), char(10), ''), char(13), '');
+      UPDATE users SET phone = REPLACE(REPLACE(REPLACE(REPLACE(phone, ' ', ''), char(9), ''), char(10), ''), char(13), '');
+      UPDATE appointments
+      SET guest_phone = REPLACE(REPLACE(REPLACE(REPLACE(guest_phone, ' ', ''), char(9), ''), char(10), ''), char(13), '')
+      WHERE guest_phone IS NOT NULL;
+    `)
+
     const timestamp = nowIso()
     db.prepare(`
       INSERT OR IGNORE INTO clinic_settings (id, updated_at) VALUES (1, ?)
     `).run(timestamp)
     db.prepare(`
-      INSERT OR REPLACE INTO meta (key, value) VALUES ('schema_version', '11')
+      INSERT OR REPLACE INTO meta (key, value) VALUES ('schema_version', '12')
     `).run()
 
     const procedureCount = db.prepare('SELECT count(*) AS count FROM procedures').get() as Row

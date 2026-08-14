@@ -65,7 +65,7 @@ export function CalendarAppointment({
       <span className="calendar-event__badge">{statusLabels[appointment.status]}</span>
       <div className="calendar-event__actions" onClick={(event) => event.stopPropagation()}>
         <label className="calendar-event__status" title="Changer le statut">
-          <MoreHorizontal size={14} />
+          <MoreHorizontal size={16} />
           <select
             aria-label={`Changer le statut de ${appointment.patientName}`}
             value=""
@@ -90,7 +90,7 @@ export function CalendarAppointment({
             onEdit(appointment)
           }}
         >
-          <Edit3 size={12} />
+          <Edit3 size={14} />
         </button>
       </div>
     </div>

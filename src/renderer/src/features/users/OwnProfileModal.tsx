@@ -6,6 +6,7 @@ import { Field, Input } from '../../components/ui/FormField'
 import { Modal } from '../../components/ui/Modal'
 import { useToast } from '../../components/ui/Toast'
 import { errorMessage, unwrap } from '../../lib/api'
+import { normalizePhoneInput } from '../../lib/phone'
 
 export function OwnProfileModal({
   open,
@@ -70,7 +71,7 @@ export function OwnProfileModal({
         <Field label="Téléphone">
           <Input
             value={phone}
-            onChange={(event) => setPhone(event.target.value)}
+            onChange={(event) => setPhone(normalizePhoneInput(event.target.value))}
             maxLength={50}
             placeholder="0550 00 00 00"
           />

@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { addDays, format, isSameDay, parseISO, startOfWeek } from 'date-fns'
 import { CalendarDays, ChevronLeft, ChevronRight, Clock3 } from 'lucide-react'
-import type { Appointment } from '../../../../shared/types'
+import type { Appointment, PublicUser } from '../../../../shared/types'
 import { Button } from '../../components/ui/Button'
+import { Select } from '../../components/ui/FormField'
 import { Modal } from '../../components/ui/Modal'
 import { useToast } from '../../components/ui/Toast'
 import { errorMessage, unwrap } from '../../lib/api'
@@ -27,6 +28,8 @@ export function TreatmentAppointmentPicker({
   patientName,
   durationMinutes,
   selectedStartAt,
+  doctors,
+  onDoctorChange,
   onCancel,
   onSelect
 }: {
@@ -36,6 +39,8 @@ export function TreatmentAppointmentPicker({
   patientName: string
   durationMinutes: number
   selectedStartAt?: string
+  doctors?: PublicUser[]
+  onDoctorChange?: (doctorId: string) => void
   onCancel: () => void
   onSelect: (startAt: string) => void
 }) {
@@ -46,7 +51,7 @@ export function TreatmentAppointmentPicker({
   const [loading, setLoading] = useState(false)
   const scrollRef = useRef<HTMLDivElement>(null)
   const weekStart = useMemo(
-    () => startOfWeek(parseISO(selectedDate), { weekStartsOn: 1 }),
+    () => startOfWeek(parseISO(selectedDate), { weekStartsOn: 0 }),
     [selectedDate]
   )
   const weekStartDate = dateInputValue(weekStart)
@@ -138,6 +143,20 @@ export function TreatmentAppointmentPicker({
           <strong>{view === 'week'
             ? `Semaine du ${format(weekStart, 'd MMMM yyyy', { locale: getDateLocale() })}`
             : format(parseISO(selectedDate), 'EEEE d MMMM yyyy', { locale: getDateLocale() })}</strong>
+          {doctors && doctors.length > 1 && onDoctorChange && (
+            <Select
+              value={doctorId}
+              onChange={(event) => onDoctorChange(event.target.value)}
+              aria-label="Changer le docteur"
+              style={{ width: 'auto', minWidth: '160px' }}
+            >
+              {doctors.map((doctor) => (
+                <option key={doctor.id} value={doctor.id}>
+                  Dr. {doctor.displayName}
+                </option>
+              ))}
+            </Select>
+          )}
           <div className="calendar-view-toggle" aria-label="Vue du sélecteur de créneau">
             <button type="button" className={view === 'week' ? 'is-active' : ''} onClick={() => setView('week')}>Semaine</button>
             <button type="button" className={view === 'day' ? 'is-active' : ''} onClick={() => setView('day')}>Jour</button>

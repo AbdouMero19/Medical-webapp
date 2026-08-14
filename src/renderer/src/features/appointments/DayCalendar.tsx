@@ -5,9 +5,79 @@ import type { Appointment, AppointmentStatus } from '../../../../shared/types'
 import { dateInputValue, getDateLocale } from '../../lib/format'
 import { CalendarAppointment } from './CalendarAppointment'
 
-const HOUR_HEIGHT = 64
+const HOUR_HEIGHT = 88
 const DAY_MINUTES = 24 * 60
 const hours = Array.from({ length: 24 }, (_, hour) => hour)
+
+interface PositionedAppointment {
+  appointment: Appointment
+  columnIndex: number
+  totalColumns: number
+}
+
+function computeAppointmentOverlaps(appointments: Appointment[]): PositionedAppointment[] {
+  if (!appointments.length) return []
+
+  const items = appointments.map((apt) => {
+    const start = new Date(apt.startAt).getTime()
+    const duration = Math.max(15, apt.durationMinutes || 30)
+    const end = start + duration * 60_000
+    return { appointment: apt, start, end }
+  })
+
+  items.sort((a, b) => a.start - b.start || (b.end - b.start) - (a.end - a.start))
+
+  const clusters: (typeof items)[] = []
+  let currentCluster: (typeof items) = []
+  let currentClusterEnd = -1
+
+  for (const item of items) {
+    if (currentCluster.length === 0 || item.start < currentClusterEnd) {
+      currentCluster.push(item)
+      currentClusterEnd = Math.max(currentClusterEnd, item.end)
+    } else {
+      clusters.push(currentCluster)
+      currentCluster = [item]
+      currentClusterEnd = item.end
+    }
+  }
+  if (currentCluster.length) clusters.push(currentCluster)
+
+  const result: PositionedAppointment[] = []
+
+  for (const cluster of clusters) {
+    const columnEnds: number[] = []
+    const clusterPositions: { appointment: Appointment; col: number }[] = []
+
+    for (const item of cluster) {
+      let assignedCol = -1
+      for (let c = 0; c < columnEnds.length; c++) {
+        if (columnEnds[c] <= item.start) {
+          assignedCol = c
+          break
+        }
+      }
+      if (assignedCol === -1) {
+        assignedCol = columnEnds.length
+        columnEnds.push(item.end)
+      } else {
+        columnEnds[assignedCol] = item.end
+      }
+      clusterPositions.push({ appointment: item.appointment, col: assignedCol })
+    }
+
+    const totalCols = columnEnds.length
+    for (const pos of clusterPositions) {
+      result.push({
+        appointment: pos.appointment,
+        columnIndex: pos.col,
+        totalColumns: totalCols
+      })
+    }
+  }
+
+  return result
+}
 
 function snappedMinutes(event: { clientY: number; currentTarget: HTMLDivElement }): number {
   const rect = event.currentTarget.getBoundingClientRect()
@@ -160,11 +230,9 @@ export function DayCalendar({
                 {timeAt(date, dropMinutes).slice(11)}
               </span>
             )}
-            {appointments.map((appointment) => {
+            {computeAppointmentOverlaps(appointments).map(({ appointment, columnIndex, totalColumns }) => {
               const start = new Date(appointment.startAt)
               const minuteOfDay = start.getHours() * 60 + start.getMinutes()
-              const sameStart = appointments.filter((candidate) => candidate.startAt === appointment.startAt)
-              const overlapIndex = sameStart.findIndex((candidate) => candidate.id === appointment.id)
               return (
                 <CalendarAppointment
                   key={appointment.id}
@@ -172,9 +240,9 @@ export function DayCalendar({
                   variant="time"
                   style={{
                     top: `${(minuteOfDay / 60) * HOUR_HEIGHT}px`,
-                    height: `${Math.max(30, (appointment.durationMinutes / 60) * HOUR_HEIGHT)}px`,
-                    left: `calc(${(overlapIndex / sameStart.length) * 100}% + 3px)`,
-                    width: `calc(${100 / sameStart.length}% - 6px)`
+                    height: `${Math.max(34, (appointment.durationMinutes / 60) * HOUR_HEIGHT)}px`,
+                    left: `calc(${(columnIndex / totalColumns) * 100}% + 3px)`,
+                    width: `calc(${100 / totalColumns}% - 6px)`
                   }}
                   onOpenPatient={onOpenPatient}
                   onEdit={onEdit}

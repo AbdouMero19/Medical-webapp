@@ -21,6 +21,14 @@ import { errorMessage, unwrap } from './lib/api'
 import { applyBranding } from './lib/branding'
 import { useLanguage } from './i18n/LanguageProvider'
 
+interface NavigationLocation {
+  page: PageId
+  patientTargetId: string | null
+  patientTreatmentTargetId: string | null
+  paymentTargetQuery: string
+  appointmentPatientTargetId: string | null
+}
+
 export default function App() {
   const { language } = useLanguage()
   const notify = useToast()
@@ -30,6 +38,8 @@ export default function App() {
   const [patientTargetId, setPatientTargetId] = useState<string | null>(null)
   const [patientTreatmentTargetId, setPatientTreatmentTargetId] = useState<string | null>(null)
   const [paymentTargetQuery, setPaymentTargetQuery] = useState('')
+  const [appointmentPatientTargetId, setAppointmentPatientTargetId] = useState<string | null>(null)
+  const [navigationHistory, setNavigationHistory] = useState<NavigationLocation[]>([])
   const [loading, setLoading] = useState(true)
 
   const bootstrap = useCallback(async () => {
@@ -87,40 +97,91 @@ export default function App() {
     await window.clinic.lock()
     setBoot((current) => current ? { ...current, session: null } : current)
     setPage('dashboard')
+    setNavigationHistory([])
   }
 
   const refreshClinic = async () => {
     await bootstrap()
   }
 
-  const navigate = (destination: PageId) => {
-    setPatientTargetId(null)
-    setPatientTreatmentTargetId(null)
-    setPaymentTargetQuery('')
-    setPage(destination)
+  const currentLocation = (): NavigationLocation => ({
+    page,
+    patientTargetId,
+    patientTreatmentTargetId,
+    paymentTargetQuery,
+    appointmentPatientTargetId
+  })
+
+  const applyLocation = (location: NavigationLocation) => {
+    setPage(location.page)
+    setPatientTargetId(location.patientTargetId)
+    setPatientTreatmentTargetId(location.patientTreatmentTargetId)
+    setPaymentTargetQuery(location.paymentTargetQuery)
+    setAppointmentPatientTargetId(location.appointmentPatientTargetId)
     setNavigationRevision((current) => current + 1)
+  }
+
+  const openLocation = (location: NavigationLocation) => {
+    const current = currentLocation()
+    const isSame = Object.keys(current).every((key) => (
+      current[key as keyof NavigationLocation] === location[key as keyof NavigationLocation]
+    ))
+    if (!isSame) setNavigationHistory((history) => [...history.slice(-29), current])
+    applyLocation(location)
+  }
+
+  const navigate = (destination: PageId) => {
+    openLocation({
+      page: destination,
+      patientTargetId: null,
+      patientTreatmentTargetId: null,
+      paymentTargetQuery: '',
+      appointmentPatientTargetId: null
+    })
   }
 
   const openPatient = (patientId: string, treatmentId: string | null = null) => {
-    setPatientTargetId(patientId)
-    setPatientTreatmentTargetId(treatmentId)
-    setPage('patients')
-    setNavigationRevision((current) => current + 1)
+    openLocation({
+      page: 'patients',
+      patientTargetId: patientId,
+      patientTreatmentTargetId: treatmentId,
+      paymentTargetQuery: '',
+      appointmentPatientTargetId: null
+    })
   }
 
   const openPatientPayments = (patientNumber: string) => {
-    setPatientTargetId(null)
-    setPatientTreatmentTargetId(null)
-    setPaymentTargetQuery(patientNumber)
-    setPage('payments')
-    setNavigationRevision((current) => current + 1)
+    openLocation({
+      page: 'payments',
+      patientTargetId: null,
+      patientTreatmentTargetId: null,
+      paymentTargetQuery: patientNumber,
+      appointmentPatientTargetId: null
+    })
+  }
+
+  const openPatientAppointments = (patientId: string) => {
+    openLocation({
+      page: 'appointments',
+      patientTargetId: null,
+      patientTreatmentTargetId: null,
+      paymentTargetQuery: '',
+      appointmentPatientTargetId: patientId
+    })
+  }
+
+  const goBack = () => {
+    const previous = navigationHistory.at(-1)
+    if (!previous) return
+    setNavigationHistory((history) => history.slice(0, -1))
+    applyLocation(previous)
   }
 
   const pageContent = {
     dashboard: <DashboardPage key={`dashboard-${navigationRevision}`} onNavigate={navigate} onOpenPatient={openPatient} user={boot.session} />,
-    appointments: <AppointmentsPage key={`appointments-${navigationRevision}`} user={boot.session} onOpenPatient={openPatient} />,
-    patients: <PatientsPage key={`patients-${navigationRevision}`} user={boot.session} initialPatientId={patientTargetId} initialTreatmentId={patientTreatmentTargetId} onOpenPayments={openPatientPayments} />,
-    payments: <PaymentsPage key={`payments-${navigationRevision}`} user={boot.session} onOpenPatient={openPatient} initialQuery={paymentTargetQuery} />,
+    appointments: <AppointmentsPage key={`appointments-${navigationRevision}`} user={boot.session} onOpenPatient={openPatient} initialPatientId={appointmentPatientTargetId} onContextAppointmentSaved={appointmentPatientTargetId ? goBack : undefined} />,
+    patients: <PatientsPage key={`patients-${navigationRevision}`} user={boot.session} initialPatientId={patientTargetId} initialTreatmentId={patientTreatmentTargetId} onOpenPayments={openPatientPayments} onOpenAppointments={openPatientAppointments} canGoBack={navigationHistory.length > 0} onGoBack={goBack} />,
+    payments: <PaymentsPage key={`payments-${navigationRevision}`} user={boot.session} onOpenPatient={openPatient} initialQuery={paymentTargetQuery} canGoBack={navigationHistory.length > 0} onGoBack={goBack} />,
     archive: <ArchivePage key={`archive-${navigationRevision}`} />,
     audit: <AuditPage key={`audit-${navigationRevision}`} />,
     settings: <SettingsPage key={`settings-${navigationRevision}`} onClinicUpdated={refreshClinic} />
@@ -132,6 +193,8 @@ export default function App() {
     <AppShell
       page={page}
       onNavigate={navigate}
+      canGoBack={navigationHistory.length > 0}
+      onGoBack={goBack}
       onLock={lock}
       onUserUpdated={(session) => {
         setBoot((current) => current ? { ...current, session } : current)

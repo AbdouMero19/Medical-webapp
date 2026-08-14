@@ -15,6 +15,7 @@ import { Button } from '../../components/ui/Button'
 import { Field, Input } from '../../components/ui/FormField'
 import { useToast } from '../../components/ui/Toast'
 import { errorMessage, unwrap } from '../../lib/api'
+import { normalizePhoneInput } from '../../lib/phone'
 
 export function SetupScreen({
   onComplete,
@@ -164,7 +165,7 @@ export function SetupScreen({
                   <Field label="Téléphone">
                     <Input
                       value={form.phone}
-                      onChange={(event) => update('phone', event.target.value)}
+                      onChange={(event) => update('phone', normalizePhoneInput(event.target.value))}
                       placeholder="0550 00 00 00"
                     />
                   </Field>

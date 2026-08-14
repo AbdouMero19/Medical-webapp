@@ -6,6 +6,7 @@ import { Field, Input, Select } from '../../components/ui/FormField'
 import { Modal } from '../../components/ui/Modal'
 import { useToast } from '../../components/ui/Toast'
 import { errorMessage, unwrap } from '../../lib/api'
+import { normalizePhoneInput } from '../../lib/phone'
 import { formatDateTime } from '../../lib/format'
 import { isDoctorRole, roleLabel } from '../../lib/roles'
 
@@ -138,7 +139,7 @@ export function UserSettings() {
           <Field label="Téléphone">
             <Input
               value={phone}
-              onChange={(event) => setPhone(event.target.value)}
+              onChange={(event) => setPhone(normalizePhoneInput(event.target.value))}
               maxLength={50}
               placeholder="0550 00 00 00"
             />

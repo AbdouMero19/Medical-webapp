@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState } from 'react'
 import {
   Activity,
   AlertCircle,
-  ArrowLeft,
   CalendarDays,
   Edit3,
   FileClock,
@@ -17,6 +16,7 @@ import {
 } from 'lucide-react'
 import type {
   PatientDetail,
+  PublicUser,
   SessionUser
 } from '../../../../shared/types'
 import { Button } from '../../components/ui/Button'
@@ -34,6 +34,8 @@ import {
 import { treatmentReferenceLabel } from '../../lib/treatments'
 import { TreatmentPanel } from '../treatments/TreatmentPanel'
 import { GeneralPlan } from '../treatments/GeneralPlan'
+import { TreatmentAppointmentPicker } from '../treatments/TreatmentAppointmentPicker'
+import { AppointmentForm } from '../appointments/AppointmentForm'
 import { PatientForm } from './PatientForm'
 import { PaymentForm } from './PaymentForm'
 
@@ -45,6 +47,7 @@ export function PatientDetailView({
   initialTreatmentId = null,
   user,
   onOpenPayments,
+  onOpenAppointments,
   onBack,
   onArchived
 }: {
@@ -52,6 +55,7 @@ export function PatientDetailView({
   initialTreatmentId?: string | null
   user: SessionUser
   onOpenPayments: (patientNumber: string) => void
+  onOpenAppointments: (patientId: string) => void
   onBack: () => void
   onArchived: () => void
 }) {
@@ -65,6 +69,11 @@ export function PatientDetailView({
   const [loading, setLoading] = useState(true)
   const [paymentPage, setPaymentPage] = useState(1)
   const [appointmentPage, setAppointmentPage] = useState(1)
+  const [doctors, setDoctors] = useState<PublicUser[]>([])
+  const [appointmentPickerOpen, setAppointmentPickerOpen] = useState(false)
+  const [appointmentFormOpen, setAppointmentFormOpen] = useState(false)
+  const [pickerStartAt, setPickerStartAt] = useState<string | undefined>()
+  const [selectedDoctorId, setSelectedDoctorId] = useState('')
 
   const load = useCallback(async () => {
     try {
@@ -81,6 +90,21 @@ export function PatientDetailView({
   useEffect(() => {
     void load()
   }, [load])
+
+  useEffect(() => {
+    void window.clinic.listDoctors().then((result) => {
+      if (result.ok) {
+        setDoctors(result.data)
+        if (role === 'doctor' || role === 'chief_doctor') {
+          setSelectedDoctorId(user.id)
+        } else if (patient?.careTeam.length) {
+          setSelectedDoctorId(patient.careTeam[0].id)
+        } else if (result.data.length) {
+          setSelectedDoctorId(result.data[0].id)
+        }
+      }
+    })
+  }, [role, user.id, patient?.careTeam])
 
   useEffect(() => {
     if (tab === 'payments') setPaymentPage(1)
@@ -132,9 +156,6 @@ export function PatientDetailView({
 
   return (
     <div className="page patient-detail">
-      <button className="back-button" onClick={onBack}>
-        <ArrowLeft size={17} /> Retour aux patients
-      </button>
       <header className="patient-hero">
         <div className="patient-hero__identity">
           <span className="patient-avatar">
@@ -197,7 +218,7 @@ export function PatientDetailView({
             key={id}
             className={tab === id ? 'active' : ''}
             onClick={() => {
-              if (id === 'payments' && isDoctorRole(role)) {
+              if (id === 'payments') {
                 onOpenPayments(patient.patientNumber)
                 return
               }
@@ -406,6 +427,19 @@ export function PatientDetailView({
         <section className="panel visits-panel">
           <header className="panel__header">
             <div><h2>Rendez-vous du patient</h2><p>Historique complet du planning</p></div>
+            <Button
+              icon={<Plus size={16} />}
+              size="sm"
+              onClick={() => {
+                const defaultDoc = (role === 'doctor' || role === 'chief_doctor')
+                  ? user.id
+                  : (patient.careTeam[0]?.id || doctors[0]?.id || '')
+                setSelectedDoctorId(defaultDoc)
+                setAppointmentPickerOpen(true)
+              }}
+            >
+              Ajouter un rendez-vous
+            </Button>
           </header>
           {patient.appointments.length ? (
             <div className="appointment-history">
@@ -445,6 +479,37 @@ export function PatientDetailView({
         patient={patient}
         user={user}
       />
+      {appointmentPickerOpen && (
+        <TreatmentAppointmentPicker
+          open={appointmentPickerOpen}
+          doctorId={selectedDoctorId}
+          doctorName={doctors.find((d) => d.id === selectedDoctorId)?.displayName || user.displayName}
+          patientName={`${patient.firstName} ${patient.lastName}`}
+          durationMinutes={30}
+          doctors={doctors}
+          onDoctorChange={(docId) => setSelectedDoctorId(docId)}
+          onCancel={() => setAppointmentPickerOpen(false)}
+          onSelect={(startAt) => {
+            setAppointmentPickerOpen(false)
+            setPickerStartAt(startAt)
+            setAppointmentFormOpen(true)
+          }}
+        />
+      )}
+      {appointmentFormOpen && (
+        <AppointmentForm
+          open={appointmentFormOpen}
+          onClose={() => setAppointmentFormOpen(false)}
+          onSaved={() => {
+            void load()
+            setAppointmentFormOpen(false)
+          }}
+          initialStartAt={pickerStartAt}
+          initialPatientId={patient.id}
+          initialDoctorId={selectedDoctorId}
+          user={user}
+        />
+      )}
     </div>
   )
 }

@@ -112,11 +112,11 @@ describe('doctor ownership and role visibility', () => {
     expect(updated).toMatchObject({
       id: chief.id,
       displayName: 'Chef Test Modifié',
-      phone: '0550 11 22 33'
+      phone: '0550112233'
     })
     expect(database.authenticate(chief.id, '1234')).toMatchObject({
       displayName: 'Chef Test Modifié',
-      phone: '0550 11 22 33'
+      phone: '0550112233'
     })
   })
 
@@ -262,7 +262,7 @@ describe('doctor ownership and role visibility', () => {
       '2026-08-11T00:00',
       doctorA,
       doctorB.id
-    )[0].doctorId).toBe(doctorA.id)
+    )[0].doctorId).toBe(doctorB.id)
 
     const treatmentId = database.saveTreatment({
       patientId,
@@ -353,6 +353,15 @@ describe('doctor ownership and role visibility', () => {
       remainingTotalMinor: 100000
     })
     expect(doctorPayments.payments).toHaveLength(1)
+
+    const paymentStats = database.getPaymentStats(chief)
+    expect(paymentStats.all.totalPaidMinor).toBe(100000)
+    expect(paymentStats.all.paymentCount).toBe(1)
+    expect(paymentStats.all.doctorBreakdown.find((d) => d.doctorId === doctorA.id)?.totalPaidMinor).toBe(100000)
+
+    const doctorAStats = database.getPaymentStats(doctorA)
+    expect(doctorAStats.all.totalPaidMinor).toBe(100000)
+    expect(() => database.getPaymentStats(assistant)).toThrow('Les statistiques financières sont réservées aux docteurs.')
     expect(doctorPayments.payments[0]).toMatchObject({
       patientId,
       patientName: 'Nadia Bensalem',
@@ -366,7 +375,7 @@ describe('doctor ownership and role visibility', () => {
     expect(database.getPaymentHistory(doctorB).payments).toHaveLength(0)
     expect(database.getPaymentHistory(chief).payments).toHaveLength(1)
     expect(database.getPaymentHistory(chief, doctorB.id).payments).toHaveLength(0)
-    expect(() => database.getPaymentHistory(assistant)).toThrow('réservé aux docteurs')
+    expect(database.getPaymentHistory(assistant).payments).toHaveLength(1)
 
     const auditActions = database.listAudit().map((event) => event.action)
     expect(auditActions).toContain('appointment.create')
@@ -406,7 +415,7 @@ describe('doctor ownership and role visibility', () => {
 
     expect(appointment).toMatchObject({
       patientName: 'Samir Haddad',
-      phone: '0770 44 55 66',
+      phone: '0770445566',
       patientIncomplete: true
     })
     expect(appointment?.patientId).toBeTruthy()

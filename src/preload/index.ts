@@ -25,6 +25,7 @@ const api: ClinicApi = {
   addTreatmentProgress: (input) => invoke('treatments:add-progress', input),
   recordPayment: (input) => invoke('payments:create', input),
   getPaymentHistory: (input) => invoke('payments:history', input),
+  getPaymentStats: (input) => invoke('payments:stats', input),
   listProcedures: (includeArchived) => invoke('procedures:list', includeArchived),
   saveProcedure: (input) => invoke('procedures:save', input),
   archiveProcedure: (input) => invoke('procedures:archive', input),

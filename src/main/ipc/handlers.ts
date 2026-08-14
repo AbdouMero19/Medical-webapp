@@ -464,11 +464,20 @@ export function registerIpcHandlers(context: HandlerContext): void {
   })
 
   register('payments:history', (raw: unknown) => {
-    const session = requireClinicalUser()
+    const session = requireUser()
     const input = z.object({
       doctorId: z.string().uuid().nullable().optional()
     }).optional().parse(raw)
     return database.getPaymentHistory(session, input?.doctorId)
+  })
+
+  register('payments:stats', (raw: unknown) => {
+    const session = requireClinicalUser()
+    const input = z.object({
+      doctorId: z.string().uuid().nullable().optional(),
+      date: z.string().nullable().optional()
+    }).optional().parse(raw)
+    return database.getPaymentStats(session, input?.doctorId, input?.date)
   })
 
   register('procedures:list', (raw: unknown) => {

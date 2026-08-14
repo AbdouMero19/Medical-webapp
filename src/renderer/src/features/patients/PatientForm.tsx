@@ -9,6 +9,7 @@ import { Field, Input, Select, Textarea } from '../../components/ui/FormField'
 import { Modal } from '../../components/ui/Modal'
 import { useToast } from '../../components/ui/Toast'
 import { errorMessage, unwrap } from '../../lib/api'
+import { normalizePhoneInput } from '../../lib/phone'
 import { isDoctorRole } from '../../lib/roles'
 
 const emptyPatient: PatientInput = {
@@ -148,7 +149,7 @@ export function PatientForm({
             <Field label="Téléphone">
               <Input
                 value={form.phone}
-                onChange={(event) => update('phone', event.target.value)}
+                onChange={(event) => update('phone', normalizePhoneInput(event.target.value))}
                 placeholder="0550 00 00 00"
               />
             </Field>

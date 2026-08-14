@@ -34,10 +34,14 @@ type CalendarView = 'day' | 'week' | 'month'
 
 export function AppointmentsPage({
   user,
-  onOpenPatient
+  onOpenPatient,
+  initialPatientId = null,
+  onContextAppointmentSaved
 }: {
   user: SessionUser
   onOpenPatient: (patientId: string) => void
+  initialPatientId?: string | null
+  onContextAppointmentSaved?: () => void
 }) {
   const notify = useToast()
   const [selectedDate, setSelectedDate] = useState(dateInputValue())
@@ -50,22 +54,21 @@ export function AppointmentsPage({
   const [loading, setLoading] = useState(true)
   const [doctors, setDoctors] = useState<PublicUser[]>([])
   const [selectedDoctorId, setSelectedDoctorId] = useState(
-    user.role === 'doctor' ? user.id : ''
+    user.role === 'doctor' || user.role === 'chief_doctor' ? user.id : ''
   )
 
   useEffect(() => {
-    if (user.role === 'doctor') return
     void window.clinic.listDoctors().then((result) => {
       if (result.ok) setDoctors(result.data)
     })
-  }, [user.role])
+  }, [])
 
   const periodStart = useMemo(() => {
     const selected = parseISO(selectedDate)
     if (calendarView === 'month') {
-      return startOfWeek(startOfMonth(selected), { weekStartsOn: 1 })
+      return startOfWeek(startOfMonth(selected), { weekStartsOn: 0 })
     }
-    if (calendarView === 'week') return startOfWeek(selected, { weekStartsOn: 1 })
+    if (calendarView === 'week') return startOfWeek(selected, { weekStartsOn: 0 })
     return selected
   }, [calendarView, selectedDate])
 
@@ -225,23 +228,21 @@ export function AppointmentsPage({
           </label>
           <button className="icon-button" onClick={() => movePeriod(1)}><ChevronRight /></button>
         </div>
-        {user.role !== 'doctor' && (
-          <label className="calendar-doctor-filter">
-            <Stethoscope size={16} />
-            <Select
-              value={selectedDoctorId}
-              onChange={(event) => setSelectedDoctorId(event.target.value)}
-              aria-label="Filtrer le calendrier par docteur"
-            >
-              <option value="">Tous les docteurs</option>
-              {doctors.map((doctor) => (
-                <option key={doctor.id} value={doctor.id}>
-                  {doctor.displayName}{doctor.role === 'chief_doctor' ? ' · Chef docteur' : ''}
-                </option>
-              ))}
-            </Select>
-          </label>
-        )}
+        <label className="calendar-doctor-filter">
+          <Stethoscope size={16} />
+          <Select
+            value={selectedDoctorId}
+            onChange={(event) => setSelectedDoctorId(event.target.value)}
+            aria-label="Filtrer le calendrier par docteur"
+          >
+            <option value="">Tous les docteurs</option>
+            {doctors.map((doctor) => (
+              <option key={doctor.id} value={doctor.id}>
+                {doctor.displayName}{doctor.role === 'chief_doctor' ? ' · Chef docteur' : ''}
+              </option>
+            ))}
+          </Select>
+        </label>
         <div
           className={`calendar-toolbar__title ${calendarView === 'month' ? 'is-drillable' : ''}`}
           title={calendarView === 'month' ? 'Double-cliquer pour ouvrir la première semaine du mois' : undefined}
@@ -263,6 +264,13 @@ export function AppointmentsPage({
           </Button>
         </div>
       </section>
+
+      {initialPatientId && (
+        <div className="calendar-patient-context">
+          <CalendarDays size={18} />
+          <span>Sélectionnez un jour ou un créneau libre pour planifier le rendez-vous de ce patient.</span>
+        </div>
+      )}
 
       {calendarView === 'month' ? (
         <MonthCalendar
@@ -289,11 +297,15 @@ export function AppointmentsPage({
       <AppointmentForm
         open={formOpen}
         onClose={() => setFormOpen(false)}
-        onSaved={load}
+        onSaved={() => {
+          void load()
+          if (!editing) onContextAppointmentSaved?.()
+        }}
         appointment={editing}
         initialDate={selectedDate}
         initialStartAt={initialStartAt}
         initialDoctorId={selectedDoctorId || undefined}
+        initialPatientId={initialPatientId || undefined}
         user={user}
       />
     </div>

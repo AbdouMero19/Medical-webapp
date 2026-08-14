@@ -190,6 +190,43 @@ export interface PaymentsOverview {
   payments: PaymentHistoryItem[]
 }
 
+export interface DoctorPaymentStat {
+  doctorId: string
+  doctorName: string
+  totalPaidMinor: number
+  paymentCount: number
+  percentage: number
+}
+
+export interface PaymentTrendPoint {
+  label: string
+  dateKey: string
+  totalPaidMinor: number
+  paymentCount: number
+}
+
+export interface PaymentPeriodStats {
+  period: 'week' | 'month' | 'year' | 'all' | 'day'
+  startDate: string
+  endDate: string
+  totalPaidMinor: number
+  paymentCount: number
+  averagePaymentMinor: number
+  maxPaymentMinor: number
+  distinctPatientCount: number
+  doctorBreakdown: DoctorPaymentStat[]
+  trend: PaymentTrendPoint[]
+}
+
+export interface PaymentStatsOverview {
+  week: PaymentPeriodStats
+  month: PaymentPeriodStats
+  year: PaymentPeriodStats
+  all: PaymentPeriodStats
+  day: PaymentPeriodStats
+  generatedAt: string
+}
+
 export interface Charge {
   id: string
   visitId: string | null
@@ -509,6 +546,7 @@ export interface ClinicApi {
     }>
   }) => Promise<ApiResult<{ id: string; receiptNumber: string }>>
   getPaymentHistory: (input?: { doctorId?: string | null }) => Promise<ApiResult<PaymentsOverview>>
+  getPaymentStats: (input?: { doctorId?: string | null; date?: string | null }) => Promise<ApiResult<PaymentStatsOverview>>
   listProcedures: (includeArchived?: boolean) => Promise<ApiResult<Procedure[]>>
   saveProcedure: (input: {
     id?: string
