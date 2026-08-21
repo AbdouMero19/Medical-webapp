@@ -1,10 +1,10 @@
 {
-  "name": "dentia-cabinet",
-  "version": "0.1.0",
+  "name": "dentalvision",
+  "version": "0.2.0",
   "private": true,
-  "description": "Application locale de gestion pour cabinet dentaire",
+  "description": "Application locale de gestion pour cabinet dentaire - DentalVision",
   "main": "./out/main/index.js",
-  "author": "Dentia",
+  "author": "DentalVision",
   "license": "UNLICENSED",
   "scripts": {
     "postinstall": "electron-builder install-app-deps",
@@ -42,8 +42,8 @@
     "vitest": "^3.2.4"
   },
   "build": {
-    "appId": "dz.dentia.cabinet",
-    "productName": "Dentia Cabinet",
+    "appId": "dz.dentalvision.app",
+    "productName": "DentalVision",
     "directories": {
       "output": "release"
     },
@@ -78,7 +78,7 @@
       ],
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
-      "shortcutName": "Dentia Cabinet"
+      "shortcutName": "DentalVision"
     }
   }
 }

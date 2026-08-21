@@ -66,7 +66,7 @@ function scheduleAutomaticBackup(): void {
 }
 
 app.whenReady().then(async () => {
-  app.setAppUserModelId('dz.dentia.cabinet')
+  app.setAppUserModelId('dz.dentalvision.app')
 
   const userData = process.env.DENTIA_DATA_DIR || app.getPath('userData')
   database = new ClinicDatabase(userData)
