@@ -75,7 +75,7 @@ try {
     throw new Error('The old position sliders are still visible in the logo cropper.')
   }
   await page.getByRole('button', { name: 'Utiliser ce cadrage' }).click()
-  await page.getByRole('button', { name: /Garder les couleurs Dentia/ }).waitFor()
+  await page.getByRole('button', { name: /Garder les couleurs (DentalVision|Dentia)/ }).waitFor()
   const croppedLogo = await page.locator('.branding-preview img').evaluate(async (element) => {
     const image = element
     if (!image.complete) await new Promise((resolve) => image.addEventListener('load', resolve, { once: true }))
@@ -92,7 +92,7 @@ try {
   })
   if (croppedLogo.width === croppedLogo.height) throw new Error('The logo crop is still forced to a square.')
   if (croppedLogo.cornerAlpha > 20) throw new Error('The uniform logo background was not removed locally.')
-  await page.getByRole('button', { name: /Garder les couleurs Dentia/ }).click()
+  await page.getByRole('button', { name: /Garder les couleurs (DentalVision|Dentia)/ }).click()
   await page.getByRole('button', { name: 'Continuer' }).click()
   if (await page.getByLabel('Nom d’utilisateur').count()) {
     throw new Error('The first-run setup still requests a username.')

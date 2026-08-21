@@ -99,7 +99,7 @@ export function BrandingConfigurator({
           <div className="branding-preview__header">
             <span>
               <small>Aperçu du thème</small>
-              <strong>{value.logoDataUrl ? clinicName || 'Votre cabinet' : 'Dentia Cabinet'}</strong>
+              <strong>{value.logoDataUrl ? clinicName || 'Votre cabinet' : 'DentalVision'}</strong>
             </span>
             <button type="button">Bouton principal</button>
           </div>
@@ -172,14 +172,14 @@ export function BrandingConfigurator({
             onClick={() => onChange({ ...value, useLogoColors: false })}
           >
             <Palette size={18} />
-            <span><strong>Garder les couleurs Dentia</strong><small>Changer uniquement le logo et le nom.</small></span>
+            <span><strong>Garder les couleurs DentalVision</strong><small>Changer uniquement le logo et le nom.</small></span>
           </button>
-          <Button type="button" variant="ghost" size="sm" icon={<RotateCcw size={15} />} onClick={removeLogo}>Revenir à Dentia</Button>
+          <Button type="button" variant="ghost" size="sm" icon={<RotateCcw size={15} />} onClick={removeLogo}>Revenir à DentalVision</Button>
         </div>
       )}
 
       {!value.logoDataUrl && (
-        <p className="branding-configurator__fallback">Sans logo personnalisé, Dentia et son thème vert restent utilisés.</p>
+        <p className="branding-configurator__fallback">Sans logo personnalisé, DentalVision et son thème vert restent utilisés.</p>
       )}
       <LogoCropModal source={cropSource} onCancel={() => setCropSource(null)} onConfirm={acceptCrop} />
     </section>

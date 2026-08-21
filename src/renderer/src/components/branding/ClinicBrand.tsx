@@ -22,7 +22,7 @@ export function ClinicBrand({
   return (
     <div className={`clinic-brand clinic-brand--default ${className}`.trim()}>
       <span className="clinic-brand__mark"><Stethoscope size={22} /></span>
-      <span className="clinic-brand__name"><strong>Dentia</strong><small>Cabinet</small></span>
+      <span className="clinic-brand__name"><strong>Dental</strong><small>Vision</small></span>
     </div>
   )
 }

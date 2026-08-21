@@ -149,6 +149,9 @@ export function AppShell({
             </div>
           </div>
           <div className="topbar__meta">
+            <span className="topbar__app-badge" title="DentalVision">
+              Dental<strong>Vision</strong>
+            </span>
             <div className="language-switch" role="group" aria-label={language === 'fr' ? 'Choisir la langue' : 'Choose language'}>
               <button type="button" className={language === 'fr' ? 'is-active' : ''} onClick={() => setLanguage('fr')}>FR</button>
               <button type="button" className={language === 'en' ? 'is-active' : ''} onClick={() => setLanguage('en')}>EN</button>
