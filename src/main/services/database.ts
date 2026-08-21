@@ -26,13 +26,18 @@ import {
   type Role,
   type SessionUser,
   type SetupInput,
+  type StockStatus,
   type Treatment,
   type TreatmentInput,
   type TreatmentProgressInput,
   type UserAccount,
   type Visit,
   type VisitInput,
-  type VisitProcedure
+  type VisitProcedure,
+  type InventoryItem,
+  type InventoryInput,
+  type InventoryStats,
+  type InventoryOverview
 } from '../../shared/types'
 import { DEFAULT_CLINIC_NAME } from '../../shared/branding'
 import { createDatabaseKey, hashPassword, verifyPassword } from './security'
@@ -1734,7 +1739,7 @@ export class ClinicDatabase {
       FROM payments p
       JOIN patients patient ON patient.id = p.patient_id
       LEFT JOIN users creator ON creator.id = p.created_by
-      JOIN users doctor ON doctor.id = p.doctor_id
+      LEFT JOIN users doctor ON doctor.id = p.doctor_id
       WHERE (? IS NULL OR p.doctor_id = ?)
       ORDER BY p.paid_at DESC, p.created_at DESC
     `).all(doctorId, doctorId) as Row[]
@@ -2109,6 +2114,269 @@ export class ClinicDatabase {
     this.audit(actorId, restore ? 'procedure.restore' : 'procedure.archive', 'procedure', id, {})
   }
 
+  getInventoryOverview(filter?: {
+    query?: string
+    category?: string
+    status?: string
+  }): InventoryOverview {
+    const db = this.requireDb()
+    const query = cleanText(filter?.query).toLowerCase()
+    const category = cleanText(filter?.category)
+    const status = cleanText(filter?.status)
+
+    const allRows = db.prepare(`
+      SELECT
+        i.*,
+        u1.display_name AS created_by_name,
+        u2.display_name AS updated_by_name
+      FROM inventory_items i
+      LEFT JOIN users u1 ON u1.id = i.created_by
+      LEFT JOIN users u2 ON u2.id = i.updated_by
+      ORDER BY i.name COLLATE NOCASE ASC
+    `).all() as Row[]
+
+    const categoriesSet = new Set<string>()
+    let totalValueMinor = 0
+    let totalQuantity = 0
+    let lowStockCount = 0
+    let outOfStockCount = 0
+    let expiringSoonCount = 0
+
+    const now = new Date()
+    const thirtyDaysFromNow = new Date()
+    thirtyDaysFromNow.setDate(now.getDate() + 30)
+    const thirtyDaysIso = localDateIso(thirtyDaysFromNow)
+
+    const items: InventoryItem[] = []
+
+    for (const row of allRows) {
+      const cat = row.category || 'Consommable'
+      categoriesSet.add(cat)
+
+      const qty = Math.max(0, Number(row.quantity) || 0)
+      const unitPriceMinor = Math.max(0, Number(row.unit_price_minor) || 0)
+      const warningThreshold = Math.max(0, Number(row.warning_threshold) || 0)
+      const totalItemValue = qty * unitPriceMinor
+
+      totalValueMinor += totalItemValue
+      totalQuantity += qty
+
+      let itemStatus: StockStatus = 'in_stock'
+      if (qty === 0) {
+        itemStatus = 'out_of_stock'
+        outOfStockCount++
+      } else if (qty <= warningThreshold) {
+        itemStatus = 'low_stock'
+        lowStockCount++
+      }
+
+      if (row.expiry_date && row.expiry_date <= thirtyDaysIso) {
+        expiringSoonCount++
+      }
+
+      let matches = true
+      if (query) {
+        const nameMatch = (row.name || '').toLowerCase().includes(query)
+        const skuMatch = (row.sku || '').toLowerCase().includes(query)
+        const supplierMatch = (row.supplier || '').toLowerCase().includes(query)
+        const locationMatch = (row.location || '').toLowerCase().includes(query)
+        const catMatch = cat.toLowerCase().includes(query)
+        if (!nameMatch && !skuMatch && !supplierMatch && !locationMatch && !catMatch) {
+          matches = false
+        }
+      }
+
+      if (matches && category && category !== 'all' && cat !== category) {
+        matches = false
+      }
+
+      if (matches && status && status !== 'all' && itemStatus !== status) {
+        matches = false
+      }
+
+      if (matches) {
+        items.push({
+          id: row.id,
+          name: row.name,
+          category: cat,
+          sku: row.sku || '',
+          quantity: qty,
+          unit: row.unit || 'unité',
+          unitPriceMinor,
+          warningThreshold,
+          location: row.location || '',
+          supplier: row.supplier || '',
+          expiryDate: row.expiry_date || null,
+          notes: row.notes || '',
+          totalValueMinor: totalItemValue,
+          status: itemStatus,
+          createdByName: row.created_by_name || '—',
+          updatedByName: row.updated_by_name || '—',
+          createdAt: row.created_at,
+          updatedAt: row.updated_at
+        })
+      }
+    }
+
+    const defaultCategories = ['Consommable', 'Matériel & Instrument', 'Médicament', 'Équipement', 'Autre']
+    for (const def of defaultCategories) {
+      categoriesSet.add(def)
+    }
+
+    return {
+      stats: {
+        totalItemsCount: allRows.length,
+        totalQuantity,
+        totalValueMinor,
+        lowStockCount,
+        outOfStockCount,
+        expiringSoonCount
+      },
+      items,
+      categories: Array.from(categoriesSet).sort((a, b) => a.localeCompare(b, 'fr'))
+    }
+  }
+
+  saveInventoryItem(input: InventoryInput, userId: string): { id: string } {
+    const db = this.requireDb()
+    const timestamp = nowIso()
+    const name = cleanText(input.name)
+    if (!name) throw new Error('La désignation de l’article est requise.')
+
+    const category = cleanText(input.category) || 'Consommable'
+    const sku = cleanText(input.sku)
+    const quantity = Math.max(0, Math.floor(Number(input.quantity) || 0))
+    const unit = cleanText(input.unit) || 'unité'
+    const unitPriceMinor = Math.max(0, Math.round(Number(input.unitPriceMinor) || 0))
+    const warningThreshold = Math.max(0, Math.floor(Number(input.warningThreshold) ?? 5))
+    const location = cleanText(input.location)
+    const supplier = cleanText(input.supplier)
+    const expiryDate = nullableText(input.expiryDate)
+    const notes = cleanText(input.notes)
+
+    if (input.id) {
+      const existing = db.prepare('SELECT * FROM inventory_items WHERE id = ?').get(input.id) as Row | undefined
+      if (!existing) throw new Error('Article introuvable.')
+
+      db.prepare(`
+        UPDATE inventory_items SET
+          name = ?,
+          category = ?,
+          sku = ?,
+          quantity = ?,
+          unit = ?,
+          unit_price_minor = ?,
+          warning_threshold = ?,
+          location = ?,
+          supplier = ?,
+          expiry_date = ?,
+          notes = ?,
+          updated_by = ?,
+          updated_at = ?
+        WHERE id = ?
+      `).run(
+        name,
+        category,
+        sku,
+        quantity,
+        unit,
+        unitPriceMinor,
+        warningThreshold,
+        location,
+        supplier,
+        expiryDate,
+        notes,
+        userId,
+        timestamp,
+        input.id
+      )
+
+      this.audit(userId, 'inventory.update', 'inventory_item', input.id, {
+        name,
+        category,
+        quantity,
+        unitPriceMinor
+      })
+
+      return { id: input.id }
+    }
+
+    const id = randomUUID()
+    db.prepare(`
+      INSERT INTO inventory_items (
+        id, name, category, sku, quantity, unit, unit_price_minor,
+        warning_threshold, location, supplier, expiry_date, notes,
+        created_by, updated_by, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      id,
+      name,
+      category,
+      sku,
+      quantity,
+      unit,
+      unitPriceMinor,
+      warningThreshold,
+      location,
+      supplier,
+      expiryDate,
+      notes,
+      userId,
+      userId,
+      timestamp,
+      timestamp
+    )
+
+    this.audit(userId, 'inventory.create', 'inventory_item', id, {
+      name,
+      category,
+      quantity,
+      unitPriceMinor
+    })
+
+    return { id }
+  }
+
+  adjustInventoryQuantity(id: string, delta: number, reason: string, userId: string): void {
+    const db = this.requireDb()
+    const timestamp = nowIso()
+    const existing = db.prepare('SELECT * FROM inventory_items WHERE id = ?').get(id) as Row | undefined
+    if (!existing) throw new Error('Article introuvable.')
+
+    const currentQty = Math.max(0, Number(existing.quantity) || 0)
+    const newQty = Math.max(0, currentQty + delta)
+
+    db.prepare(`
+      UPDATE inventory_items SET
+        quantity = ?,
+        updated_by = ?,
+        updated_at = ?
+      WHERE id = ?
+    `).run(newQty, userId, timestamp, id)
+
+    this.audit(userId, 'inventory.adjust', 'inventory_item', id, {
+      name: existing.name,
+      previousQuantity: currentQty,
+      newQuantity: newQty,
+      delta,
+      reason: cleanText(reason) || 'Ajustement manuel'
+    })
+  }
+
+  deleteInventoryItem(id: string, userId: string): void {
+    const db = this.requireDb()
+    const existing = db.prepare('SELECT * FROM inventory_items WHERE id = ?').get(id) as Row | undefined
+    if (!existing) throw new Error('Article introuvable.')
+
+    db.prepare('DELETE FROM inventory_items WHERE id = ?').run(id)
+
+    this.audit(userId, 'inventory.delete', 'inventory_item', id, {
+      name: existing.name,
+      category: existing.category,
+      quantity: existing.quantity
+    })
+  }
+
   listUsers(): UserAccount[] {
     const rows = this.requireDb().prepare(`
       SELECT id, display_name, phone, role, is_active, last_login_at, created_at
@@ -2435,6 +2703,7 @@ export class ClinicDatabase {
         DELETE FROM treatments;
         DELETE FROM appointments;
         DELETE FROM patients;
+        DELETE FROM inventory_items;
         DELETE FROM backup_history;
         DELETE FROM audit_events;
       `)
@@ -2698,7 +2967,7 @@ export class ClinicDatabase {
       SELECT p.*, creator.display_name AS created_by_name, doctor.display_name AS doctor_name
       FROM payments p
       LEFT JOIN users creator ON creator.id = p.created_by
-      JOIN users doctor ON doctor.id = p.doctor_id
+      LEFT JOIN users doctor ON doctor.id = p.doctor_id
       WHERE p.patient_id = ? AND (? IS NULL OR p.doctor_id = ?)
       ORDER BY p.paid_at DESC, p.created_at DESC
     `).all(patientId, doctorId, doctorId) as Row[]
@@ -2734,7 +3003,9 @@ export class ClinicDatabase {
         treatmentTitle: allocation.treatment_title || null,
         toothCode: allocation.display_tooth_code || null,
         amountMinor: Number(allocation.amount_minor),
-        treatmentBalanceMinor: null
+        treatmentBalanceMinor: null,
+        treatmentPriceMinor: null,
+        treatmentPaidTotalMinor: null
       }))
     }))
   }
@@ -3120,26 +3391,36 @@ export class ClinicDatabase {
         created_at TEXT NOT NULL,
         error_message TEXT
       );
-    `)
 
-    const clinicSettingColumns = db.pragma('table_info(clinic_settings)') as Row[]
-    if (!clinicSettingColumns.some((column) => column.name === 'logo_data_url')) {
-      db.exec(`ALTER TABLE clinic_settings ADD COLUMN logo_data_url TEXT`)
-    }
-    if (!clinicSettingColumns.some((column) => column.name === 'use_logo_colors')) {
-      db.exec(`ALTER TABLE clinic_settings ADD COLUMN use_logo_colors INTEGER NOT NULL DEFAULT 0`)
-    }
-    if (!clinicSettingColumns.some((column) => column.name === 'brand_theme_json')) {
-      db.exec(`ALTER TABLE clinic_settings ADD COLUMN brand_theme_json TEXT`)
-    }
-    if (!clinicSettingColumns.some((column) => column.name === 'cloud_backup_folder')) {
-      db.exec(`ALTER TABLE clinic_settings ADD COLUMN cloud_backup_folder TEXT`)
-    }
+      CREATE TABLE IF NOT EXISTS inventory_items (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        category TEXT NOT NULL DEFAULT 'Consommable',
+        sku TEXT NOT NULL DEFAULT '',
+        quantity INTEGER NOT NULL DEFAULT 0,
+        unit TEXT NOT NULL DEFAULT 'unité',
+        unit_price_minor INTEGER NOT NULL DEFAULT 0,
+        warning_threshold INTEGER NOT NULL DEFAULT 5,
+        location TEXT NOT NULL DEFAULT '',
+        supplier TEXT NOT NULL DEFAULT '',
+        expiry_date TEXT,
+        notes TEXT NOT NULL DEFAULT '',
+        created_by TEXT NOT NULL REFERENCES users(id),
+        updated_by TEXT NOT NULL REFERENCES users(id),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_inventory_category ON inventory_items(category);
+      CREATE INDEX IF NOT EXISTS idx_inventory_name ON inventory_items(name);
+    `)
 
     const usersTable = db.prepare(`
       SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'
     `).get() as Row | undefined
     if (!String(usersTable?.sql || '').includes('chief_doctor')) {
+      const oldUserColumns = db.pragma('table_info(users)') as Row[]
+      const phoneSource = oldUserColumns.some((c) => c.name === 'phone') ? 'phone' : "''"
       db.pragma('foreign_keys = OFF')
       try {
         db.transaction(() => {
@@ -3148,6 +3429,7 @@ export class ClinicDatabase {
               id TEXT PRIMARY KEY,
               username TEXT NOT NULL UNIQUE COLLATE NOCASE,
               display_name TEXT NOT NULL,
+              phone TEXT NOT NULL DEFAULT '',
               role TEXT NOT NULL CHECK (role IN ('chief_doctor', 'doctor', 'assistant')),
               password_hash TEXT NOT NULL,
               is_active INTEGER NOT NULL DEFAULT 1,
@@ -3157,11 +3439,11 @@ export class ClinicDatabase {
             );
 
             INSERT INTO users_v4 (
-              id, username, display_name, role, password_hash, is_active,
+              id, username, display_name, phone, role, password_hash, is_active,
               last_login_at, created_at, updated_at
             )
             SELECT
-              id, username, display_name,
+              id, username, display_name, ${phoneSource},
               CASE
                 WHEN role = 'doctor' AND id = (
                   SELECT id FROM users
@@ -3181,86 +3463,6 @@ export class ClinicDatabase {
         db.pragma('foreign_keys = ON')
       }
     }
-
-    const userColumns = db.pragma('table_info(users)') as Row[]
-    if (!userColumns.some((column) => column.name === 'phone')) {
-      db.exec(`ALTER TABLE users ADD COLUMN phone TEXT NOT NULL DEFAULT ''`)
-    }
-
-    const patientColumns = db.pragma('table_info(patients)') as Row[]
-    if (!patientColumns.some((column) => column.name === 'is_incomplete')) {
-      db.exec(`ALTER TABLE patients ADD COLUMN is_incomplete INTEGER NOT NULL DEFAULT 0`)
-    }
-
-    const procedureColumns = db.pragma('table_info(procedures)') as Row[]
-    const addedProcedureEffect = !procedureColumns.some((column) => column.name === 'odontogram_effect')
-    if (addedProcedureEffect) {
-      db.exec(`ALTER TABLE procedures ADD COLUMN odontogram_effect TEXT NOT NULL DEFAULT 'none'`)
-      db.exec(`
-        UPDATE procedures
-        SET odontogram_effect = CASE UPPER(code)
-          WHEN 'EXTR' THEN 'extraction'
-          WHEN 'ENDO' THEN 'root_canal'
-          WHEN 'COUR' THEN 'crown'
-          ELSE 'none'
-        END
-      `)
-    }
-
-    const treatmentToothColumns = db.pragma('table_info(treatment_teeth)') as Row[]
-    if (!treatmentToothColumns.some((column) => column.name === 'odontogram_effect')) {
-      db.exec(`ALTER TABLE treatment_teeth ADD COLUMN odontogram_effect TEXT NOT NULL DEFAULT 'none'`)
-      db.exec(`
-        UPDATE treatment_teeth
-        SET odontogram_effect = COALESCE(
-          (SELECT p.odontogram_effect FROM procedures p WHERE p.id = treatment_teeth.procedure_id),
-          'none'
-        )
-      `)
-    }
-
-    const treatmentColumns = db.pragma('table_info(treatments)') as Row[]
-    if (!treatmentColumns.some((column) => column.name === 'procedure_id')) {
-      db.exec(`ALTER TABLE treatments ADD COLUMN procedure_id TEXT REFERENCES procedures(id)`)
-    }
-    if (!treatmentColumns.some((column) => column.name === 'procedure_name')) {
-      db.exec(`ALTER TABLE treatments ADD COLUMN procedure_name TEXT NOT NULL DEFAULT ''`)
-    }
-    if (!treatmentColumns.some((column) => column.name === 'planned_price_minor')) {
-      db.exec(`ALTER TABLE treatments ADD COLUMN planned_price_minor INTEGER NOT NULL DEFAULT 0`)
-    }
-    if (!treatmentColumns.some((column) => column.name === 'deleted_at')) {
-      db.exec(`ALTER TABLE treatments ADD COLUMN deleted_at TEXT`)
-    }
-    if (!treatmentColumns.some((column) => column.name === 'deleted_by')) {
-      db.exec(`ALTER TABLE treatments ADD COLUMN deleted_by TEXT REFERENCES users(id)`)
-    }
-    db.exec(`
-      UPDATE treatments
-      SET
-        procedure_id = COALESCE(
-          procedure_id,
-          (SELECT tt.procedure_id FROM treatment_teeth tt
-           WHERE tt.treatment_id = treatments.id ORDER BY tt.rowid LIMIT 1)
-        ),
-        procedure_name = CASE
-          WHEN procedure_name = '' THEN COALESCE(
-            (SELECT tt.procedure_name FROM treatment_teeth tt
-             WHERE tt.treatment_id = treatments.id ORDER BY tt.rowid LIMIT 1),
-            title
-          )
-          ELSE procedure_name
-        END,
-        planned_price_minor = CASE
-          WHEN planned_price_minor = 0 THEN COALESCE(
-            (SELECT MAX(tt.planned_price_minor) FROM treatment_teeth tt
-             WHERE tt.treatment_id = treatments.id),
-            0
-          )
-          ELSE planned_price_minor
-        END
-      WHERE scope = 'all'
-    `)
 
     const appointmentColumns = db.pragma('table_info(appointments)') as Row[]
     const hasGuestColumns = appointmentColumns.some((column) => column.name === 'guest_name')
@@ -3320,77 +3522,214 @@ export class ClinicDatabase {
       }
     }
 
-    const currentAppointmentColumns = db.pragma('table_info(appointments)') as Row[]
-    if (!currentAppointmentColumns.some((column) => column.name === 'calendar_order')) {
-      db.exec(`ALTER TABLE appointments ADD COLUMN calendar_order INTEGER NOT NULL DEFAULT 0`)
+    const ensureColumn = (tableName: string, columnName: string, columnDef: string) => {
+      const tableCheck = db.prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?`).get(tableName)
+      if (!tableCheck) return
+      const columns = db.pragma(`table_info(${tableName})`) as Row[]
+      if (!columns.some((c) => String(c.name).toLowerCase() === columnName.toLowerCase())) {
+        db.exec(`ALTER TABLE ${tableName} ADD COLUMN ${columnName} ${columnDef}`)
+      }
     }
+
+    // Comprehensive column verification for existing database schemas
+    ensureColumn('clinic_settings', 'clinic_name', "TEXT NOT NULL DEFAULT ''")
+    ensureColumn('clinic_settings', 'doctor_name', "TEXT NOT NULL DEFAULT ''")
+    ensureColumn('clinic_settings', 'phone', "TEXT NOT NULL DEFAULT ''")
+    ensureColumn('clinic_settings', 'address', "TEXT NOT NULL DEFAULT ''")
+    ensureColumn('clinic_settings', 'currency', "TEXT NOT NULL DEFAULT 'DZD'")
+    ensureColumn('clinic_settings', 'locale', "TEXT NOT NULL DEFAULT 'fr-DZ'")
+    ensureColumn('clinic_settings', 'logo_data_url', 'TEXT')
+    ensureColumn('clinic_settings', 'use_logo_colors', 'INTEGER NOT NULL DEFAULT 0')
+    ensureColumn('clinic_settings', 'brand_theme_json', 'TEXT')
+    ensureColumn('clinic_settings', 'backup_folder', 'TEXT')
+    ensureColumn('clinic_settings', 'cloud_backup_folder', 'TEXT')
+    ensureColumn('clinic_settings', 'backup_secret_protected', 'TEXT')
+
+    ensureColumn('users', 'phone', "TEXT NOT NULL DEFAULT ''")
+
+    ensureColumn('patients', 'phone', "TEXT NOT NULL DEFAULT ''")
+    ensureColumn('patients', 'email', "TEXT NOT NULL DEFAULT ''")
+    ensureColumn('patients', 'date_of_birth', 'TEXT')
+    ensureColumn('patients', 'gender', 'TEXT')
+    ensureColumn('patients', 'address', "TEXT NOT NULL DEFAULT ''")
+    ensureColumn('patients', 'occupation', "TEXT NOT NULL DEFAULT ''")
+    ensureColumn('patients', 'emergency_contact', "TEXT NOT NULL DEFAULT ''")
+    ensureColumn('patients', 'allergies', "TEXT NOT NULL DEFAULT ''")
+    ensureColumn('patients', 'chronic_conditions', "TEXT NOT NULL DEFAULT ''")
+    ensureColumn('patients', 'medications', "TEXT NOT NULL DEFAULT ''")
+    ensureColumn('patients', 'medical_notes', "TEXT NOT NULL DEFAULT ''")
+    ensureColumn('patients', 'is_incomplete', 'INTEGER NOT NULL DEFAULT 0')
+    ensureColumn('patients', 'archived_at', 'TEXT')
+    ensureColumn('patients', 'archived_by', 'TEXT REFERENCES users(id)')
+    ensureColumn('patients', 'archive_reason', 'TEXT')
+
+    ensureColumn('appointments', 'doctor_id', 'TEXT REFERENCES users(id)')
+    ensureColumn('appointments', 'patient_id', 'TEXT REFERENCES patients(id)')
+    ensureColumn('appointments', 'guest_name', 'TEXT')
+    ensureColumn('appointments', 'guest_phone', 'TEXT')
+    ensureColumn('appointments', 'start_at', "TEXT NOT NULL DEFAULT ''")
+    ensureColumn('appointments', 'duration_minutes', 'INTEGER NOT NULL DEFAULT 30')
+    ensureColumn('appointments', 'reason', "TEXT NOT NULL DEFAULT ''")
+    ensureColumn('appointments', 'notes', "TEXT NOT NULL DEFAULT ''")
+    ensureColumn('appointments', 'calendar_order', 'INTEGER NOT NULL DEFAULT 0')
+    ensureColumn('appointments', 'status', "TEXT NOT NULL DEFAULT 'scheduled'")
+    ensureColumn('appointments', 'cancellation_reason', 'TEXT')
+
+    ensureColumn('appointment_status_history', 'from_status', 'TEXT')
+    ensureColumn('appointment_status_history', 'to_status', "TEXT NOT NULL DEFAULT ''")
+    ensureColumn('appointment_status_history', 'reason', "TEXT NOT NULL DEFAULT ''")
+
+    ensureColumn('treatments', 'doctor_id', 'TEXT REFERENCES users(id)')
+    ensureColumn('treatments', 'title', "TEXT NOT NULL DEFAULT ''")
+    ensureColumn('treatments', 'diagnosis', "TEXT NOT NULL DEFAULT ''")
+    ensureColumn('treatments', 'description', "TEXT NOT NULL DEFAULT ''")
+    ensureColumn('treatments', 'scope', "TEXT NOT NULL DEFAULT 'selected'")
+    ensureColumn('treatments', 'procedure_id', 'TEXT REFERENCES procedures(id)')
+    ensureColumn('treatments', 'procedure_name', "TEXT NOT NULL DEFAULT ''")
+    ensureColumn('treatments', 'planned_price_minor', 'INTEGER NOT NULL DEFAULT 0')
+    ensureColumn('treatments', 'status', "TEXT NOT NULL DEFAULT 'in_progress'")
+    ensureColumn('treatments', 'started_at', "TEXT NOT NULL DEFAULT ''")
+    ensureColumn('treatments', 'completed_at', 'TEXT')
+    ensureColumn('treatments', 'deleted_at', 'TEXT')
+    ensureColumn('treatments', 'deleted_by', 'TEXT REFERENCES users(id)')
+
+    ensureColumn('treatment_teeth', 'procedure_id', 'TEXT REFERENCES procedures(id)')
+    ensureColumn('treatment_teeth', 'procedure_name', "TEXT NOT NULL DEFAULT ''")
+    ensureColumn('treatment_teeth', 'odontogram_effect', "TEXT NOT NULL DEFAULT 'none'")
+    ensureColumn('treatment_teeth', 'planned_price_minor', 'INTEGER NOT NULL DEFAULT 0')
+    ensureColumn('treatment_teeth', 'status', "TEXT NOT NULL DEFAULT 'in_progress'")
+    ensureColumn('treatment_teeth', 'notes', "TEXT NOT NULL DEFAULT ''")
+
+    ensureColumn('visits', 'doctor_id', 'TEXT REFERENCES users(id)')
+    ensureColumn('visits', 'follow_up_date', 'TEXT')
+    ensureColumn('visits', 'follow_up_appointment_id', 'TEXT REFERENCES appointments(id)')
+    ensureColumn('visits', 'treatment_id', 'TEXT REFERENCES treatments(id)')
+    ensureColumn('visits', 'treatment_status_after', 'TEXT')
+
+    ensureColumn('visit_teeth', 'treatment_tooth_id', 'TEXT REFERENCES treatment_teeth(id)')
+    ensureColumn('visit_teeth', 'condition', "TEXT NOT NULL DEFAULT ''")
+    ensureColumn('visit_teeth', 'treatment', "TEXT NOT NULL DEFAULT ''")
+    ensureColumn('visit_teeth', 'status_after', 'TEXT')
+    ensureColumn('visit_teeth', 'notes', "TEXT NOT NULL DEFAULT ''")
+
+    ensureColumn('procedures', 'default_price_minor', 'INTEGER NOT NULL DEFAULT 0')
+    ensureColumn('procedures', 'odontogram_effect', "TEXT NOT NULL DEFAULT 'none'")
+    ensureColumn('procedures', 'archived_at', 'TEXT')
+
+    ensureColumn('visit_procedures', 'procedure_id', 'TEXT REFERENCES procedures(id)')
+    ensureColumn('visit_procedures', 'description', "TEXT NOT NULL DEFAULT ''")
+    ensureColumn('visit_procedures', 'quantity', 'INTEGER NOT NULL DEFAULT 1')
+    ensureColumn('visit_procedures', 'unit_price_minor', 'INTEGER NOT NULL DEFAULT 0')
+
+    ensureColumn('charges', 'patient_id', 'TEXT REFERENCES patients(id)')
+    ensureColumn('charges', 'visit_id', 'TEXT REFERENCES visits(id)')
+    ensureColumn('charges', 'treatment_id', 'TEXT REFERENCES treatments(id)')
+    ensureColumn('charges', 'treatment_tooth_id', 'TEXT REFERENCES treatment_teeth(id)')
+    ensureColumn('charges', 'tooth_code', 'TEXT')
+    ensureColumn('charges', 'voided_at', 'TEXT')
+    ensureColumn('charges', 'voided_by', 'TEXT REFERENCES users(id)')
+    ensureColumn('charges', 'void_reason', 'TEXT')
+
+    ensureColumn('payments', 'doctor_id', 'TEXT REFERENCES users(id)')
+    ensureColumn('payments', 'patient_id', 'TEXT REFERENCES patients(id)')
+    ensureColumn('payments', 'note', "TEXT NOT NULL DEFAULT ''")
+    ensureColumn('payments', 'receipt_number', "TEXT NOT NULL DEFAULT ''")
+    ensureColumn('payments', 'voided_at', 'TEXT')
+    ensureColumn('payments', 'voided_by', 'TEXT REFERENCES users(id)')
+    ensureColumn('payments', 'void_reason', 'TEXT')
+
+    ensureColumn('payment_allocations', 'payment_id', 'TEXT REFERENCES payments(id)')
+    ensureColumn('payment_allocations', 'treatment_id', 'TEXT REFERENCES treatments(id)')
+    ensureColumn('payment_allocations', 'tooth_code', 'TEXT')
+    ensureColumn('payment_allocations', 'amount_minor', 'INTEGER NOT NULL DEFAULT 0')
+
+    ensureColumn('inventory_items', 'name', "TEXT NOT NULL DEFAULT ''")
+    ensureColumn('inventory_items', 'category', "TEXT NOT NULL DEFAULT 'Consommable'")
+    ensureColumn('inventory_items', 'sku', "TEXT NOT NULL DEFAULT ''")
+    ensureColumn('inventory_items', 'quantity', 'INTEGER NOT NULL DEFAULT 0')
+    ensureColumn('inventory_items', 'unit', "TEXT NOT NULL DEFAULT 'unité'")
+    ensureColumn('inventory_items', 'unit_price_minor', 'INTEGER NOT NULL DEFAULT 0')
+    ensureColumn('inventory_items', 'warning_threshold', 'INTEGER NOT NULL DEFAULT 5')
+    ensureColumn('inventory_items', 'location', "TEXT NOT NULL DEFAULT ''")
+    ensureColumn('inventory_items', 'supplier', "TEXT NOT NULL DEFAULT ''")
+    ensureColumn('inventory_items', 'expiry_date', 'TEXT')
+    ensureColumn('inventory_items', 'notes', "TEXT NOT NULL DEFAULT ''")
+    ensureColumn('inventory_items', 'created_by', 'TEXT REFERENCES users(id)')
+    ensureColumn('inventory_items', 'updated_by', 'TEXT REFERENCES users(id)')
+
+    ensureColumn('backup_history', 'type', "TEXT NOT NULL DEFAULT 'local'")
+    ensureColumn('backup_history', 'status', "TEXT NOT NULL DEFAULT 'completed'")
+    ensureColumn('backup_history', 'file_path', 'TEXT')
+    ensureColumn('backup_history', 'size_bytes', 'INTEGER')
+    ensureColumn('backup_history', 'verified_at', 'TEXT')
+    ensureColumn('backup_history', 'created_by', 'TEXT REFERENCES users(id)')
+    ensureColumn('backup_history', 'error_message', 'TEXT')
+
     db.exec(`
+      UPDATE procedures
+      SET odontogram_effect = CASE UPPER(code)
+        WHEN 'EXTR' THEN 'extraction'
+        WHEN 'ENDO' THEN 'root_canal'
+        WHEN 'COUR' THEN 'crown'
+        ELSE 'none'
+      END
+      WHERE odontogram_effect IS NULL OR odontogram_effect = '';
+
+      UPDATE treatment_teeth
+      SET odontogram_effect = COALESCE(
+        (SELECT p.odontogram_effect FROM procedures p WHERE p.id = treatment_teeth.procedure_id),
+        'none'
+      )
+      WHERE odontogram_effect IS NULL OR odontogram_effect = '';
+
       UPDATE appointments
       SET status = 'scheduled'
-      WHERE status IN ('arrived', 'in_progress')
+      WHERE status IN ('arrived', 'in_progress');
     `)
 
-    const visitColumns = db.pragma('table_info(visits)') as Row[]
-    if (!visitColumns.some((column) => column.name === 'follow_up_appointment_id')) {
-      db.exec(`
-        ALTER TABLE visits
-        ADD COLUMN follow_up_appointment_id TEXT REFERENCES appointments(id)
-      `)
-    }
-    if (!visitColumns.some((column) => column.name === 'doctor_id')) {
-      db.exec(`ALTER TABLE visits ADD COLUMN doctor_id TEXT REFERENCES users(id)`)
-      db.exec(`
-        UPDATE visits
-        SET doctor_id = COALESCE(
-          (SELECT a.doctor_id FROM appointments a WHERE a.id = visits.appointment_id),
-          (SELECT id FROM users WHERE role = 'chief_doctor' ORDER BY created_at ASC LIMIT 1)
-        )
-      `)
-      db.exec(`CREATE INDEX IF NOT EXISTS idx_visits_doctor ON visits(doctor_id)`)
-    }
-    if (!visitColumns.some((column) => column.name === 'treatment_id')) {
-      db.exec(`ALTER TABLE visits ADD COLUMN treatment_id TEXT REFERENCES treatments(id)`)
-    }
-    if (!visitColumns.some((column) => column.name === 'treatment_status_after')) {
-      db.exec(`ALTER TABLE visits ADD COLUMN treatment_status_after TEXT`)
-    }
+    db.exec(`
+      UPDATE treatments
+      SET
+        procedure_id = COALESCE(
+          procedure_id,
+          (SELECT tt.procedure_id FROM treatment_teeth tt
+           WHERE tt.treatment_id = treatments.id ORDER BY tt.rowid LIMIT 1)
+        ),
+        procedure_name = CASE
+          WHEN procedure_name = '' THEN COALESCE(
+            (SELECT tt.procedure_name FROM treatment_teeth tt
+             WHERE tt.treatment_id = treatments.id ORDER BY tt.rowid LIMIT 1),
+            title
+          )
+          ELSE procedure_name
+        END,
+        planned_price_minor = CASE
+          WHEN planned_price_minor = 0 THEN COALESCE(
+            (SELECT MAX(tt.planned_price_minor) FROM treatment_teeth tt
+             WHERE tt.treatment_id = treatments.id),
+            0
+          )
+          ELSE planned_price_minor
+        END
+      WHERE scope = 'all'
+    `)
 
-    const visitToothColumns = db.pragma('table_info(visit_teeth)') as Row[]
-    if (!visitToothColumns.some((column) => column.name === 'treatment_tooth_id')) {
-      db.exec(`
-        ALTER TABLE visit_teeth
-        ADD COLUMN treatment_tooth_id TEXT REFERENCES treatment_teeth(id)
-      `)
-    }
-    if (!visitToothColumns.some((column) => column.name === 'status_after')) {
-      db.exec(`ALTER TABLE visit_teeth ADD COLUMN status_after TEXT`)
-    }
+    const defaultDoctorRow = (
+      db.prepare(`SELECT id FROM users WHERE role = 'chief_doctor' ORDER BY created_at ASC LIMIT 1`).get() ||
+      db.prepare(`SELECT id FROM users ORDER BY created_at ASC LIMIT 1`).get()
+    ) as Row | undefined
+    const fallbackDoctorId = defaultDoctorRow?.id || ''
 
-    const chargeColumns = db.pragma('table_info(charges)') as Row[]
-    if (!chargeColumns.some((column) => column.name === 'treatment_id')) {
-      db.exec(`ALTER TABLE charges ADD COLUMN treatment_id TEXT REFERENCES treatments(id)`)
-    }
-    if (!chargeColumns.some((column) => column.name === 'treatment_tooth_id')) {
-      db.exec(`
-        ALTER TABLE charges
-        ADD COLUMN treatment_tooth_id TEXT REFERENCES treatment_teeth(id)
-      `)
-    }
-    if (!chargeColumns.some((column) => column.name === 'tooth_code')) {
-      db.exec(`ALTER TABLE charges ADD COLUMN tooth_code TEXT`)
-    }
-
-    const paymentColumns = db.pragma('table_info(payments)') as Row[]
-    if (!paymentColumns.some((column) => column.name === 'doctor_id')) {
-      db.exec(`ALTER TABLE payments ADD COLUMN doctor_id TEXT REFERENCES users(id)`)
-      db.exec(`
-        UPDATE payments
-        SET doctor_id = (
-          SELECT id FROM users WHERE role = 'chief_doctor' ORDER BY created_at ASC LIMIT 1
-        )
-      `)
-      db.exec(`CREATE INDEX IF NOT EXISTS idx_payments_doctor ON payments(doctor_id)`)
-    }
+    db.exec(`
+      UPDATE visits
+      SET doctor_id = COALESCE(
+        doctor_id,
+        (SELECT a.doctor_id FROM appointments a WHERE a.id = visits.appointment_id),
+        (SELECT id FROM users WHERE role = 'chief_doctor' ORDER BY created_at ASC LIMIT 1),
+        (SELECT id FROM users ORDER BY created_at ASC LIMIT 1)
+      )
+      WHERE doctor_id IS NULL;
+    `)
 
     const legacyVisits = db.prepare(`
       SELECT v.*
@@ -3403,6 +3742,7 @@ export class ClinicDatabase {
         for (const visit of legacyVisits) {
           const treatmentId = randomUUID()
           const treatmentStatus = visit.status === 'completed' ? 'completed' : 'in_progress'
+          const doctorIdForTreatment = visit.doctor_id || fallbackDoctorId || visit.created_by
           const legacyTeeth = db.prepare(`
             SELECT * FROM visit_teeth WHERE visit_id = ? ORDER BY tooth_code
           `).all(visit.id) as Row[]
@@ -3414,7 +3754,7 @@ export class ClinicDatabase {
           `).run(
             treatmentId,
             visit.patient_id,
-            visit.doctor_id,
+            doctorIdForTreatment,
             visit.diagnosis || 'Traitement historique',
             visit.diagnosis || '',
             visit.clinical_notes || '',
@@ -3479,6 +3819,33 @@ export class ClinicDatabase {
       UPDATE appointments
       SET guest_phone = REPLACE(REPLACE(REPLACE(REPLACE(guest_phone, ' ', ''), char(9), ''), char(10), ''), char(13), '')
       WHERE guest_phone IS NOT NULL;
+
+      UPDATE treatments
+      SET doctor_id = (SELECT id FROM users WHERE role = 'chief_doctor' ORDER BY created_at ASC LIMIT 1)
+      WHERE doctor_id IS NULL;
+
+      UPDATE payments
+      SET doctor_id = (SELECT id FROM users WHERE role = 'chief_doctor' ORDER BY created_at ASC LIMIT 1)
+      WHERE doctor_id IS NULL;
+
+      UPDATE appointments
+      SET doctor_id = (SELECT id FROM users WHERE role = 'chief_doctor' ORDER BY created_at ASC LIMIT 1)
+      WHERE doctor_id IS NULL;
+
+      UPDATE visits
+      SET doctor_id = COALESCE(
+        (SELECT a.doctor_id FROM appointments a WHERE a.id = visits.appointment_id),
+        (SELECT id FROM users WHERE role = 'chief_doctor' ORDER BY created_at ASC LIMIT 1)
+      )
+      WHERE doctor_id IS NULL;
+
+      UPDATE charges
+      SET patient_id = (SELECT v.patient_id FROM visits v WHERE v.id = charges.visit_id)
+      WHERE patient_id IS NULL AND visit_id IS NOT NULL;
+
+      UPDATE charges
+      SET patient_id = (SELECT t.patient_id FROM treatments t WHERE t.id = charges.treatment_id)
+      WHERE patient_id IS NULL AND treatment_id IS NOT NULL;
     `)
 
     const timestamp = nowIso()

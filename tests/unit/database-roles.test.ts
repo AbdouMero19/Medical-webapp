@@ -891,6 +891,118 @@ describe('doctor ownership and role visibility', () => {
     expect(selectedTreatment?.title).toBe('Composite')
     expect(selectedTreatment?.teeth.every((tooth) => tooth.status === 'completed')).toBe(true)
   })
+
+  it('manages inventory items, stock levels, warning thresholds and total valuation', () => {
+    // 1. Create items
+    const gantsId = database.saveInventoryItem({
+      name: 'Gants latex M',
+      category: 'Consommable',
+      sku: 'GNT-M',
+      quantity: 10,
+      unit: 'boîte',
+      unitPriceMinor: 120000,
+      warningThreshold: 5,
+      location: 'Armoire 1',
+      supplier: 'PharmaPro'
+    }, chief.id).id
+
+    const anesthesieId = database.saveInventoryItem({
+      name: 'Anesthésique Articaine',
+      category: 'Médicament',
+      sku: 'MED-ART',
+      quantity: 3,
+      unit: 'flacon',
+      unitPriceMinor: 350000,
+      warningThreshold: 5,
+      location: 'Réfrigérateur',
+      supplier: 'PharmaPro',
+      expiryDate: '2027-12-31'
+    }, doctorA.id).id
+
+    const fraiseId = database.saveInventoryItem({
+      name: 'Fraise diamantée',
+      category: 'Matériel & Instrument',
+      sku: 'FR-01',
+      quantity: 0,
+      unit: 'unité',
+      unitPriceMinor: 50000,
+      warningThreshold: 2,
+      location: 'Tiroir B'
+    }, assistant.id).id
+
+    // 2. Check overview and stats
+    const overview = database.getInventoryOverview()
+    expect(overview.stats.totalItemsCount).toBe(3)
+    expect(overview.stats.totalQuantity).toBe(13)
+    // Total value: (10 * 120000) + (3 * 350000) + (0 * 50000) = 1200000 + 1050000 = 2250000
+    expect(overview.stats.totalValueMinor).toBe(2250000)
+    expect(overview.stats.lowStockCount).toBe(1) // anesthesie: 3 <= 5
+    expect(overview.stats.outOfStockCount).toBe(1) // fraise: 0
+
+    const gantsItem = overview.items.find((i) => i.id === gantsId)
+    expect(gantsItem?.status).toBe('in_stock')
+    expect(gantsItem?.totalValueMinor).toBe(1200000)
+
+    const anesthesieItem = overview.items.find((i) => i.id === anesthesieId)
+    expect(anesthesieItem?.status).toBe('low_stock')
+
+    const fraiseItem = overview.items.find((i) => i.id === fraiseId)
+    expect(fraiseItem?.status).toBe('out_of_stock')
+
+    // 3. Search and filter
+    const searchRes = database.getInventoryOverview({ query: 'gants' })
+    expect(searchRes.items).toHaveLength(1)
+    expect(searchRes.items[0].id).toBe(gantsId)
+
+    const catRes = database.getInventoryOverview({ category: 'Médicament' })
+    expect(catRes.items).toHaveLength(1)
+    expect(catRes.items[0].id).toBe(anesthesieId)
+
+    const lowStockRes = database.getInventoryOverview({ status: 'low_stock' })
+    expect(lowStockRes.items).toHaveLength(1)
+    expect(lowStockRes.items[0].id).toBe(anesthesieId)
+
+    // 4. Quick adjustment
+    database.adjustInventoryQuantity(anesthesieId, 5, 'Réception fournisseur', assistant.id)
+    const updatedOverview = database.getInventoryOverview()
+    const anesthesieUpdated = updatedOverview.items.find((i) => i.id === anesthesieId)
+    expect(anesthesieUpdated?.quantity).toBe(8)
+    expect(anesthesieUpdated?.status).toBe('in_stock')
+    expect(updatedOverview.stats.lowStockCount).toBe(0)
+
+    // 5. Deduct beyond 0
+    database.adjustInventoryQuantity(gantsId, -20, 'Utilisation massive', doctorB.id)
+    const gantsAfterDeduct = database.getInventoryOverview().items.find((i) => i.id === gantsId)
+    expect(gantsAfterDeduct?.quantity).toBe(0)
+    expect(gantsAfterDeduct?.status).toBe('out_of_stock')
+
+    // 6. Update item details
+    database.saveInventoryItem({
+      id: gantsId,
+      name: 'Gants nitrile Bleu M',
+      category: 'Consommable',
+      sku: 'GNT-NIT-M',
+      quantity: 50,
+      unit: 'boîte',
+      unitPriceMinor: 150000,
+      warningThreshold: 10,
+      location: 'Armoire Principale'
+    }, chief.id)
+    const gantsEdited = database.getInventoryOverview().items.find((i) => i.id === gantsId)
+    expect(gantsEdited?.name).toBe('Gants nitrile Bleu M')
+    expect(gantsEdited?.quantity).toBe(50)
+    expect(gantsEdited?.unitPriceMinor).toBe(150000)
+    expect(gantsEdited?.totalValueMinor).toBe(50 * 150000)
+
+    // 7. Delete item
+    database.deleteInventoryItem(fraiseId, chief.id)
+    expect(database.getInventoryOverview().items.find((i) => i.id === fraiseId)).toBeUndefined()
+    expect(database.getInventoryOverview().stats.totalItemsCount).toBe(2)
+
+    // 8. Operational reset clears inventory
+    database.resetOperationalDataKeepingPrimaryChief()
+    expect(database.getInventoryOverview().stats.totalItemsCount).toBe(0)
+  })
 })
 
 describe('role ownership migration', () => {
@@ -1039,3 +1151,4 @@ describe('role ownership migration', () => {
     }
   })
 })
+

@@ -6,6 +6,7 @@ import {
   ClipboardList,
   LayoutDashboard,
   LockKeyhole,
+  Package,
   Settings,
   ShieldCheck,
   SquarePen,
@@ -19,7 +20,7 @@ import { roleLabel } from '../../lib/roles'
 import { OwnProfileModal } from '../../features/users/OwnProfileModal'
 import { useLanguage } from '../../i18n/LanguageProvider'
 
-export type PageId = 'dashboard' | 'appointments' | 'patients' | 'payments' | 'archive' | 'audit' | 'settings'
+export type PageId = 'dashboard' | 'appointments' | 'patients' | 'payments' | 'inventory' | 'archive' | 'audit' | 'settings'
 
 interface AppShellProps {
   page: PageId
@@ -43,6 +44,7 @@ const primaryNavigation: Array<{
   { id: 'appointments', label: 'Calendrier', icon: CalendarDays },
   { id: 'patients', label: 'Patients', icon: UsersRound },
   { id: 'payments', label: 'Paiements', icon: WalletCards },
+  { id: 'inventory', label: 'Inventaire & Équipements', icon: Package },
   { id: 'archive', label: 'Archives', icon: Archive, chiefOnly: true },
   { id: 'audit', label: 'Journal d’activité', icon: ShieldCheck }
 ]

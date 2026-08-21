@@ -14,6 +14,7 @@ import { DashboardPage } from './pages/DashboardPage'
 import { AppointmentsPage } from './pages/AppointmentsPage'
 import { PatientsPage } from './pages/PatientsPage'
 import { PaymentsPage } from './pages/PaymentsPage'
+import { InventoryPage } from './pages/InventoryPage'
 import { ArchivePage } from './pages/ArchivePage'
 import { AuditPage } from './pages/AuditPage'
 import { SettingsPage } from './pages/SettingsPage'
@@ -182,6 +183,7 @@ export default function App() {
     appointments: <AppointmentsPage key={`appointments-${navigationRevision}`} user={boot.session} onOpenPatient={openPatient} initialPatientId={appointmentPatientTargetId} onContextAppointmentSaved={appointmentPatientTargetId ? goBack : undefined} />,
     patients: <PatientsPage key={`patients-${navigationRevision}`} user={boot.session} initialPatientId={patientTargetId} initialTreatmentId={patientTreatmentTargetId} onOpenPayments={openPatientPayments} onOpenAppointments={openPatientAppointments} canGoBack={navigationHistory.length > 0} onGoBack={goBack} />,
     payments: <PaymentsPage key={`payments-${navigationRevision}`} user={boot.session} onOpenPatient={openPatient} initialQuery={paymentTargetQuery} canGoBack={navigationHistory.length > 0} onGoBack={goBack} />,
+    inventory: <InventoryPage key={`inventory-${navigationRevision}`} user={boot.session} />,
     archive: <ArchivePage key={`archive-${navigationRevision}`} />,
     audit: <AuditPage key={`audit-${navigationRevision}`} />,
     settings: <SettingsPage key={`settings-${navigationRevision}`} onClinicUpdated={refreshClinic} />

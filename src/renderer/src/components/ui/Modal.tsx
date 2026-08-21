@@ -7,6 +7,7 @@ interface ModalProps {
   onClose: () => void
   title: string
   description?: string
+  subtitle?: string
   children: ReactNode
   footer?: ReactNode
   size?: 'sm' | 'md' | 'lg' | 'xl'
@@ -17,6 +18,7 @@ export function Modal({
   onClose,
   title,
   description,
+  subtitle,
   children,
   footer,
   size = 'md'
@@ -42,7 +44,7 @@ export function Modal({
         <header className="modal__header">
           <div>
             <h2>{title}</h2>
-            {description && <p>{description}</p>}
+            {(description || subtitle) && <p>{description || subtitle}</p>}
           </div>
           <button type="button" className="icon-button" onClick={onClose} aria-label="Fermer">
             <X size={19} />

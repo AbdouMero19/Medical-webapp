@@ -229,6 +229,59 @@ export interface PaymentStatsOverview {
   generatedAt: string
 }
 
+export type StockStatus = 'in_stock' | 'low_stock' | 'out_of_stock'
+
+export interface InventoryItem {
+  id: string
+  name: string
+  category: string
+  sku: string
+  quantity: number
+  unit: string
+  unitPriceMinor: number
+  warningThreshold: number
+  location: string
+  supplier: string
+  expiryDate: string | null
+  notes: string
+  totalValueMinor: number
+  status: StockStatus
+  createdByName: string
+  updatedByName: string
+  createdAt: string
+  updatedAt: string
+}
+
+export interface InventoryInput {
+  id?: string
+  name: string
+  category?: string
+  sku?: string
+  quantity: number
+  unit?: string
+  unitPriceMinor: number
+  warningThreshold?: number
+  location?: string
+  supplier?: string
+  expiryDate?: string | null
+  notes?: string
+}
+
+export interface InventoryStats {
+  totalItemsCount: number
+  totalQuantity: number
+  totalValueMinor: number
+  lowStockCount: number
+  outOfStockCount: number
+  expiringSoonCount: number
+}
+
+export interface InventoryOverview {
+  stats: InventoryStats
+  items: InventoryItem[]
+  categories: string[]
+}
+
 export interface Charge {
   id: string
   visitId: string | null
@@ -549,6 +602,18 @@ export interface ClinicApi {
   }) => Promise<ApiResult<{ id: string; receiptNumber: string }>>
   getPaymentHistory: (input?: { doctorId?: string | null }) => Promise<ApiResult<PaymentsOverview>>
   getPaymentStats: (input?: { doctorId?: string | null; date?: string | null }) => Promise<ApiResult<PaymentStatsOverview>>
+  getInventoryOverview: (input?: {
+    query?: string
+    category?: string
+    status?: string
+  }) => Promise<ApiResult<InventoryOverview>>
+  saveInventoryItem: (input: InventoryInput) => Promise<ApiResult<{ id: string }>>
+  adjustInventoryQuantity: (input: {
+    id: string
+    delta: number
+    reason?: string
+  }) => Promise<ApiResult>
+  deleteInventoryItem: (id: string) => Promise<ApiResult>
   listProcedures: (includeArchived?: boolean) => Promise<ApiResult<Procedure[]>>
   saveProcedure: (input: {
     id?: string

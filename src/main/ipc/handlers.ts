@@ -191,6 +191,27 @@ const treatmentProgressSchema = z.object({
   }).optional()
 })
 
+const inventoryInputSchema = z.object({
+  id: z.string().uuid().optional(),
+  name: requiredText,
+  category: z.string().default('Consommable'),
+  sku: z.string().default(''),
+  quantity: z.number().int().min(0).default(0),
+  unit: z.string().default('unité'),
+  unitPriceMinor: z.number().int().min(0).default(0),
+  warningThreshold: z.number().int().min(0).default(5),
+  location: z.string().default(''),
+  supplier: z.string().default(''),
+  expiryDate: z.string().nullable().optional(),
+  notes: z.string().default('')
+})
+
+const adjustQuantitySchema = z.object({
+  id: z.string().uuid(),
+  delta: z.number().int(),
+  reason: z.string().default('')
+})
+
 type HandlerContext = {
   database: ClinicDatabase
   backup: BackupService
@@ -478,6 +499,38 @@ export function registerIpcHandlers(context: HandlerContext): void {
       date: z.string().nullable().optional()
     }).optional().parse(raw)
     return database.getPaymentStats(session, input?.doctorId, input?.date)
+  })
+
+  register('inventory:overview', (raw: unknown) => {
+    requireUser()
+    const input = z.object({
+      query: z.string().optional(),
+      category: z.string().optional(),
+      status: z.string().optional()
+    }).optional().parse(raw)
+    return database.getInventoryOverview(input)
+  })
+
+  register('inventory:save', (raw: unknown) => {
+    const session = requireUser()
+    const input = inventoryInputSchema.parse(raw)
+    const result = database.saveInventoryItem(input, session.id)
+    changed()
+    return result
+  })
+
+  register('inventory:adjust', (raw: unknown) => {
+    const session = requireUser()
+    const input = adjustQuantitySchema.parse(raw)
+    database.adjustInventoryQuantity(input.id, input.delta, input.reason, session.id)
+    changed()
+  })
+
+  register('inventory:delete', (raw: unknown) => {
+    const session = requireChiefDoctor()
+    const input = z.string().uuid().parse(raw)
+    database.deleteInventoryItem(input, session.id)
+    changed()
   })
 
   register('procedures:list', (raw: unknown) => {
